@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-11-11.
+Last updated: 2026-11-26.
 
 ## Where things stand
 
@@ -82,7 +82,10 @@ Last updated: 2026-11-11.
 - GitHub: a fork of a public repository cannot be private. `origin` is the public fork;
   `upstream` has its push URL disabled on purpose. The old private repository is
   `LynxSlicer-old`.
-- A code graph of `src/slic3r` is in `graphify-out/` (ignored); `graphify query "..."`.
+- A code graph of `src`, `lynx` and `tests` (not `resources`, `deps_src`: 19 000 profile and
+  library files) is in `graphify-out/` (ignored by git); ask it with `graphify query "..."`.
+  Rebuild with `/graphify` and choose that scope; the graph needs Python 3.13 (the uv tool
+  was reinstalled on it because the system Python 3.15 has no tree-sitter wheels).
 
 ## Open
 
