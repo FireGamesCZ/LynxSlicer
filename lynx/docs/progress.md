@@ -19,9 +19,10 @@ Last updated: 2026-11-26.
 | Slice plan + "enough filament?" check | done, reviewed | unit tests; not yet seen in the app |
 | Print tracking through the host (deduct on finish, estimate on fail) | done, reviewed | unit tests; **no real print yet** |
 | Host API `device_status`, `slice_statistics`; plate index in events | done, reviewed | builds; not exercised in the app |
-| Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; first install seen by hand |
+| Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | done | Catch2 (slot naming, mapping JSON), unit tests; **no real AMS print yet** |
-| Filaments as a top-level tab (layout prototype) | built | **manual test script not run yet** |
+| Filaments as a top-level tab (layout prototype) | works | headless screenshot 2026-11-26: tab shows the preset and its pages; **test script steps 2-11 not run** |
+| Upstream sync | merged upstream `04603d6ccd` (460 commits) on 2026-11-26 | full rebuild, Python + `fff_print` + `slic3rutils` suites pass |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
 
@@ -33,6 +34,8 @@ Last updated: 2026-11-26.
 | `49143182b1` | `plan.py`, remaining-filament check in the page |
 | `7b538ad657` | prototype: Filaments top-level tab |
 | `9fb4da692d` | host functions, bundled plug-in, print tracker |
+| `c1f0817007`, `57624e2d79` | AMS filament-to-tray mapping on `PrintJobStarted`; only for project plates |
+| `11b56206b4` | merge of upstream main (460 commits) |
 
 ## How to build, run, test
 
@@ -49,6 +52,16 @@ Last updated: 2026-11-26.
   (`-L GCodeStatistics`) and `slic3rutils` (`[PluginFsUtils]`).
 - Page without the app: `cd lynx/core && uv run python ../plugin/dev_server.py`.
 - The CLI writes `result.json` into its working directory; run it from a scratch folder.
+- GUI checks without touching the desktop: upstream's MCP harness. With `ORCA_MCP_SESSION`
+  pointing at a scratch file, `python3 tools/mcp/orca_mcp.py launch --headless kwin --vendor BBL
+  --printer "Bambu Lab P1P@0.4" --datadir <scratch> --bin build/package/orca-slicer`, then
+  `call view_set '{"tab":"filaments"}'`, `screenshot out.png`, `call plugin_list`, and `stop`.
+  The Spools page id is `plugin.lynx_spools.Spools`. See `tools/mcp/README.md`.
+- Syncing upstream: `git fetch upstream main`, `git merge upstream/main` (merge, never rebase:
+  `lynx` is public). When upstream changes a dependency's patch, delete that dependency's
+  `deps/build/dep_<Name>-prefix` before `./build_linux.sh -d`, or the patch step fails.
+  `remote.upstream.promisor` must stay `true`: the clone started partial and some old
+  objects are fetched on demand.
 
 ## Things learned that are easy to forget
 
