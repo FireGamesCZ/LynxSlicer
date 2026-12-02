@@ -57,7 +57,8 @@ class Tracker:
         with self._lock:
             self.plans.clear()  # a new or closed project: no plan of the old one may be sent
 
-    def sliced(self, stats, plate_index=-1):
+    def sliced(self, stats, plate_index=-1, device_status=None):
+        """device_status: serial -> the host's device_status dict, or None when the printer is not connected."""
         with self._lock:
             self.plans.pop(plate_index, None)  # a failed parse must not leave the previous plan behind
         plan = planmod.plan_from_statistics(stats)
@@ -66,7 +67,11 @@ class Tracker:
         printers = inv.list_printers(self.conn)
         if len(printers) != 1:
             return None  # which printer it is for is not known before sending
-        return ui_api.check_plan(self.conn, printers[0]["id"], _slot_plan(plan, []))
+        status = device_status(printers[0]["serial"]) if device_status and printers[0]["serial"] else None
+        # Not connected: whether an AMS holds the filament is unknown, so no slot is assumed. With an AMS the
+        # slot is picked in the print dialog; until then the filament keeps its id and the page says so.
+        checked = _slot_plan(plan, status.get("trays") or []) if status else plan
+        return ui_api.check_plan(self.conn, printers[0]["id"], checked)
 
     def job_sent(self, dev_id, name, plate_index=-1, mapping=None):
         with self._lock:

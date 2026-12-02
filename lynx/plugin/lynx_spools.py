@@ -95,7 +95,7 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
                 return
             plate = max(getattr(ctx, "index", -1), -1)  # below 0: unknown, the host then means "all plates"
             stats = orca.host.slice_statistics(plate)
-            result = self.tracker.sliced(json.loads(stats), plate) if stats else None
+            result = self.tracker.sliced(json.loads(stats), plate, orca.host.device_status) if stats else None
             if result is not None:
                 self.post_message(ui_api.plan_push(result))
             return

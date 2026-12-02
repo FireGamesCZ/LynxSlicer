@@ -210,7 +210,7 @@ class TestTracker(unittest.TestCase):
         self.assertEqual(plan["slot_mapping"], {"1": "ams0-1", "2": "ams0-0"})
 
     def test_sliced_returns_check_for_single_printer(self):
-        r = self.t.sliced(STATS)
+        r = self.t.sliced(STATS, device_status=lambda sn: status(trays=[{"slot": "ext", "exists": True}]))
         self.assertEqual(r["slots"][0]["slot"], "ext")
         inv.add_printer(self.conn, name="P2", driver="bambu")
         self.assertIsNone(self.t.sliced(STATS))
@@ -218,6 +218,13 @@ class TestTracker(unittest.TestCase):
             self.t.sliced({"summary": {"filaments": [{"id": 0, "weight": 1}, {"id": 1, "weight": 1}]},
                            "layers": [{"weight": 2}]})
         self.assertNotIn(-1, self.t.plans)
+
+    def test_sliced_does_not_assume_ext_with_ams_or_offline(self):
+        with_ams = self.t.sliced(STATS, device_status=lambda sn: status(trays=AMS))
+        self.assertEqual([s["slot"] for s in with_ams["slots"]], ["0"])
+        offline = self.t.sliced(STATS, device_status=lambda sn: None)
+        self.assertEqual([s["slot"] for s in offline["slots"]], ["0"])
+        self.assertEqual([s["slot"] for s in self.t.sliced(STATS)["slots"]], ["0"])
 
     def test_unknown_layer_is_manual_never_zero_grams(self):
         for state, extra in (("FAILED", {}), ("FAILED", {"print_error": CANCEL_ERROR}), ("IDLE", {})):

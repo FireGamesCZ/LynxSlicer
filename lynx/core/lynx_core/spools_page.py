@@ -87,7 +87,9 @@ PAGE = r"""<!doctype html>
     var box = document.getElementById("lastslice"), lines = [], bad = false;
     (r.slots || []).forEach(function (s) {
       var need = s.needed_g.toFixed(1) + " g";
-      if (s.spool_id == null) { bad = true; lines.push("Slot " + s.slot + " needs " + need + " but has no spool assigned."); }
+      // A key of digits is a filament id: its printer slot is picked when the print is sent.
+      if (/^\d+$/.test(s.slot)) lines.push("Filament " + s.slot + " needs " + need + "; its slot is chosen when you send the print.");
+      else if (s.spool_id == null) { bad = true; lines.push("Slot " + s.slot + " needs " + need + " but has no spool assigned."); }
       else if (!s.enough) { bad = true; lines.push("Not enough: spool " + s.spool + " needs " + need + ", only " + s.remaining_g.toFixed(1) + " g left."); }
       else lines.push("Spool " + s.spool + " needs " + need + ", " + s.remaining_g.toFixed(1) + " g left.");
     });
