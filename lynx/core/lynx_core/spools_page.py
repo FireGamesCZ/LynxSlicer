@@ -89,7 +89,7 @@ PAGE = r"""<!doctype html>
       var need = s.needed_g.toFixed(1) + " g";
       // A key of digits is a filament id: its printer slot is picked when the print is sent.
       if (/^\d+$/.test(s.slot)) lines.push("Filament " + s.slot + " needs " + need + "; its slot is chosen when you send the print.");
-      else if (s.spool_id == null) { bad = true; lines.push("Slot " + s.slot + " needs " + need + " but has no spool assigned."); }
+      else if (s.spool_id == null) { bad = true; lines.push("Slot " + (s.label || s.slot) + " needs " + need + " but has no spool assigned."); }
       else if (!s.enough) { bad = true; lines.push("Not enough: spool " + s.spool + " needs " + need + ", only " + s.remaining_g.toFixed(1) + " g left."); }
       else lines.push("Spool " + s.spool + " needs " + need + ", " + s.remaining_g.toFixed(1) + " g left.");
     });
@@ -218,6 +218,35 @@ PAGE = r"""<!doctype html>
     sel.value = v;
   }
   function printerSelect() { var sel = el("select"); fillPrinters(sel); return sel; }
+  // Slot choices come from the printer (printer_slots), named as on its screen; the hint says where the slot is.
+  function slotPicker(prSel, initial) {
+    var sel = el("select"), hint = el("span", { className: "sub" }), asked = null;
+    function showHint() { var o = sel.options[sel.selectedIndex]; hint.textContent = o ? o.title : ""; }
+    function load() {
+      if (asked === prSel.value) return;  // a refill of the printer list keeps the loaded slots
+      asked = prSel.value;
+      var keep = sel.value || initial, want = prSel.value;
+      sel.textContent = ""; hint.textContent = "";
+      sel.disabled = true;
+      if (prSel.value === "") return;
+      call("printer_slots", { printer_id: Number(prSel.value) }, function (r) {
+        if (asked !== want) return;  // the printer was changed while this reply was on its way
+        r.slots.forEach(function (x) {
+          sel.appendChild(el("option", { value: x.slot, title: x.hint }, x.label + (x.spool_id != null ? " (has a spool)" : "")));
+        });
+        sel.value = keep;
+        if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+        sel.disabled = false;
+        showHint();
+        if (!r.connected) hint.textContent = "Printer not connected: showing the external spool and one AMS. " + hint.textContent;
+      }, function () { asked = null; });
+    }
+    prSel.addEventListener("change", load);
+    sel.addEventListener("change", showHint);
+    load();
+    return { sel: sel, hint: hint, load: load };
+  }
+  function slotField(p) { return el("label", {}, "Slot", p.sel, p.hint); }
 
   // The three "add" forms are built once and only their selects are refilled, so typed text and focus survive re-renders.
   var F = {};
@@ -240,16 +269,16 @@ PAGE = r"""<!doctype html>
         field("Use this colour (otherwise none)", fUseCol), field("Empty spool weight (g)", fTare), addFil)));
 
     var sFil = el("select", { required: true }), sG = el("input", { type: "number", min: "0", step: "any", required: true, value: "1000" }),
-        sPr = printerSelect(), sSlot = el("input", { placeholder: "e.g. ams0-1 or ext" });
+        sPr = printerSelect(), sSlot = slotPicker(sPr);
     var addSpool = el("button", { type: "submit", className: "primary" }, "Add spool");
     var spoolForm = el("form", { onsubmit: function (e) {
         e.preventDefault();
         var form = e.target;
         send(addSpool, "add_spool", { filament_id: Number(sFil.value), initial_g: num(sG.value),
-          printer_id: sPr.value === "" ? null : Number(sPr.value), slot: str(sSlot.value) },
-          function () { form.reset(); refresh(); });
+          printer_id: sPr.value === "" ? null : Number(sPr.value), slot: sPr.value === "" ? null : sSlot.sel.value || null },
+          function () { form.reset(); sSlot.load(); refresh(); });
       } },
-        field("Filament", sFil), field("Filament on spool (g)", sG), field("Printer", sPr), field("Slot", sSlot), addSpool);
+        field("Filament", sFil), field("Filament on spool (g)", sG), field("Printer", sPr), slotField(sSlot), addSpool);
     var spoolNote = el("p", { className: "empty-note" }, "Add a filament first.");
     box.appendChild(el("details", {}, el("summary", {}, "Add spool"), spoolNote, spoolForm));
 
@@ -272,7 +301,7 @@ PAGE = r"""<!doctype html>
         var form = e.target;
         send(addPrinter, "add_printer", { name: str(pName.value), driver: pDrv.value, serial: str(pSer.value) }, function () { form.reset(); refresh(); });
       } }, field("Name", pName), field("Driver", pDrv), field("Serial (optional)", pSer), addPrinter)));
-    F = { eP: eP, eSer: eSer, sFil: sFil, sPr: sPr, spoolForm: spoolForm, spoolNote: spoolNote };
+    F = { eP: eP, eSer: eSer, sFil: sFil, sPr: sPr, sSlot: sSlot, spoolForm: spoolForm, spoolNote: spoolNote };
   }
 
   function updateForms() {
@@ -284,6 +313,7 @@ PAGE = r"""<!doctype html>
     F.sFil.value = v;
     if (F.sFil.selectedIndex < 0 && S.filaments.length) F.sFil.selectedIndex = 0;
     fillPrinters(F.sPr);
+    F.sSlot.load();
     var ev = F.eP.value;
     F.eP.textContent = "";
     S.printers.forEach(function (p) { F.eP.appendChild(option(p.id, p.name)); });
@@ -311,12 +341,14 @@ PAGE = r"""<!doctype html>
       form = el("form", { onsubmit: function (e) { e.preventDefault(); act(ub, "log_manual_usage", { spool_id: s.id, grams: num(input.value), note: str(note.value) }); } },
         field("Used (g)", input), field("Note", note), ub);
     } else if (o.kind === "move") {
-      var pr = printerSelect(), slot = el("input", { placeholder: "e.g. ams0-1 or ext" });
+      var pr = printerSelect();
+      if (s.printer_id != null) pr.value = String(s.printer_id);
+      var slot = slotPicker(pr, s.slot);
       var mb = el("button", { type: "submit", className: "primary" }, "Assign");
       form = el("form", { onsubmit: function (e) {
         e.preventDefault();
-        act(mb, "assign_spool", { spool_id: s.id, printer_id: pr.value === "" ? null : Number(pr.value), slot: pr.value === "" ? null : str(slot.value) });
-      } }, field("Printer", pr), field("Slot", slot), mb);
+        act(mb, "assign_spool", { spool_id: s.id, printer_id: pr.value === "" ? null : Number(pr.value), slot: pr.value === "" ? null : slot.sel.value || null });
+      } }, field("Printer", pr), slotField(slot), mb);
     } else if (o.kind === "archive") {
       form = el("div", {}, "Archive this spool? It leaves the list and frees its slot; its usage history is kept. ",
         el("button", { type: "button", className: "primary", onclick: function (e) { act(e.currentTarget, "archive_spool", { spool_id: s.id }); } }, "Archive"));

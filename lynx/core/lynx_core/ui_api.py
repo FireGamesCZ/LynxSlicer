@@ -174,7 +174,7 @@ def list_spools(conn, include_archived=False):
             color_hex=f["color_hex"], tare_g=f["spool_tare_g"], initial_g=s["initial_g"],
             remaining_g=round(left, 1), percent=round(100 * left / s["initial_g"], 1) if s["initial_g"] else 0.0,
             printer_id=s["printer_id"], slot=s["slot"], archived=bool(s["archived"]), opened_at=s["opened_at"],
-            location=f"{p['name']} / {s['slot']}" if p else "Not loaded"))
+            location=f"{p['name']} / {slot_label(s['slot'])}" if p else "Not loaded"))
     return out
 
 
@@ -256,10 +256,55 @@ def check_plan(conn, printer_id, plan):
         if spool_id is not None:
             f = inv.get_filament(conn, inv.get_spool(conn, spool_id)["filament_id"])
             spool = " ".join(x for x in (f["vendor"], f["material"], f["name"]) if x)
-        slots.append(dict(slot=slot, spool_id=spool_id, spool=spool, needed_g=round(info["total_g"], 1),
+        slots.append(dict(slot=slot, label=slot_label(slot), spool_id=spool_id, spool=spool, needed_g=round(info["total_g"], 1),
                           remaining_g=None if spool_id is None else round(short.get(slot, inv.remaining_g(conn, spool_id)), 1),
                           enough=spool_id is not None and slot not in short))
     return {"printer_id": printer_id, "slots": slots}
+
+
+def slot_label(slot):
+    """A slot name as the Bambu screen and OrcaSlicer's Device tab show it (CalibrationWizardSavePage)."""
+    if slot in ("ext", "ext2"):
+        return "External spool" if slot == "ext" else "External spool 2"
+    m = re.fullmatch(r"ams(\d+)-(\d+)", slot or "")
+    if not m:
+        return slot
+    unit, tray = int(m[1]), int(m[2])
+    if unit >= 128:  # AMS HT: one slot per unit
+        return f"{chr(65 + unit - 128)} (AMS HT-{unit - 127})"
+    return f"{chr(65 + unit)}{tray + 1} (AMS-{unit + 1}, slot {tray + 1})"
+
+
+def _slot_hint(slot, tray):
+    if slot.startswith("ext"):
+        where = "The spool holder on the back of the printer."
+    elif slot.startswith("ams"):
+        where = ("Slots are numbered 1-4 on the AMS, left to right from the front; a second AMS is B, a third C. "
+                 "The printer screen and the Device tab use the same names.")
+    else:
+        where = ""
+    if tray is None:
+        return where
+    if not tray.get("exists", True) or not tray.get("type"):
+        return f"{where} The printer reports this slot empty.".strip()
+    loaded = " ".join(x for x in (tray.get("type"), tray.get("color")) if x)
+    return f"{where} The printer reports {loaded} here.".strip()
+
+
+def printer_slots(conn, printer_id, device_status=None):
+    """Slots to offer for a printer: what it reports when connected, else the external spool and one AMS."""
+    printer = _need(conn, inv.get_printer, printer_id, "printer")
+    status = device_status(printer["serial"]) if device_status and printer["serial"] else None
+    trays = {t["slot"]: t for t in (status or {}).get("trays") or []}
+    names = list(trays) if trays else ["ext"] + [f"ams0-{i}" for i in range(4)]
+    if "ext" not in names:
+        names.insert(0, "ext")
+    used = [r["slot"] for r in conn.execute("SELECT slot FROM spool WHERE printer_id = ? AND archived = 0"
+                                            " AND slot IS NOT NULL ORDER BY slot", (printer_id,))]
+    names += [n for n in used if n not in names]  # a slot in use stays selectable even if not reported now
+    return {"connected": status is not None,
+            "slots": [dict(slot=n, label=slot_label(n), hint=_slot_hint(n, trays.get(n) if status else None),
+                           spool_id=inv._slot_spool(conn, printer_id, n)) for n in names]}
 
 
 # op -> (function, {arg: validator}, required args)
@@ -274,6 +319,7 @@ OPS = {
     "update_printer": (update_printer, dict(printer_id=_id, name=_text, serial=_text, host=_text, model=_text),
                        ("printer_id",)),
     "list_jobs": (list_jobs, {}, ()),
+    "printer_slots": (printer_slots, dict(printer_id=_id), ("printer_id",)),
     "tracking_status": (tracking_status, {}, ()),
     "list_spools": (list_spools, dict(include_archived=_flag), ()),
     "add_spool": (add_spool, dict(filament_id=_id, initial_g=_pos, printer_id=_id, slot=_text),
@@ -288,7 +334,7 @@ OPS = {
 }
 
 
-def _dispatch(conn, message):
+def _dispatch(conn, message, device_status=None):
     if not isinstance(message, dict):
         raise Bad("request must be an object")
     op, args = message.get("op"), message.get("args", {})
@@ -307,13 +353,16 @@ def _dispatch(conn, message):
         raise Bad(f"missing argument(s): {', '.join(missing)}")
     # None means "not given" so the page can send empty optional fields as null
     clean = {k: validators[k](k, v) for k, v in args.items() if v is not None}
+    if func is printer_slots:
+        clean["device_status"] = device_status
     return func(conn, **clean)
 
 
-def handle(conn, message):
+def handle(conn, message, device_status=None):
+    """device_status: the host's serial -> status function, for printer_slots; None outside the app."""
     rid = message.get("id") if isinstance(message, dict) else None
     try:
-        return {"id": rid, "ok": True, "result": _dispatch(conn, message)}
+        return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status)}
     except Bad as e:
         return {"id": rid, "ok": False, "error": str(e)}
     except sqlite3.Error as e:

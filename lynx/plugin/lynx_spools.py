@@ -53,7 +53,7 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
             if isinstance(request, dict) and request.get("op") == "tracking_status" and not self._can_track():
                 reply = {"id": request.get("id"), "ok": True, "result": {"note": NO_TRACKING}}
             else:
-                reply = ui_api.handle(self._db(), request)
+                reply = ui_api.handle(self._db(), request, orca.host.device_status if self._can_track() else None)
         except Exception as error:  # the page must always get an answer
             rid = request.get("id") if isinstance(request, dict) else None
             reply = {"id": rid, "ok": False, "error": f"Spools could not handle the request: {error}"}

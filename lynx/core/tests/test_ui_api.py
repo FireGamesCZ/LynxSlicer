@@ -34,7 +34,7 @@ class TestFlow(Base):
         s = self.ok("add_spool", filament_id=f, initial_g=1000, printer_id=p, slot="ext")["id"]
         self.ok("log_manual_usage", spool_id=s, grams=100, note="benchy")
         spool, = self.ok("list_spools")
-        self.assertEqual((spool["remaining_g"], spool["percent"], spool["location"]), (900, 90.0, "P1P / ext"))
+        self.assertEqual((spool["remaining_g"], spool["percent"], spool["location"]), (900, 90.0, "P1P / External spool"))
         self.assertEqual((spool["vendor"], spool["color_hex"], spool["name"]), ("Prusament", "#1A1A1A", "Galaxy <b>Black</b>"))
         w = self.ok("weigh_spool", spool_id=s, gross_g=1000)["usage_id"]  # 800 g of filament left
         self.assertEqual(self.ok("list_spools")[0]["remaining_g"], 800)
@@ -145,8 +145,8 @@ class TestCheckPlan(Base):
     def test_enough_short_and_unassigned(self):
         r = self.ok("check_plan", printer_id=self.p, plan=self.plan(ext=12.34, ams1=5))
         self.assertEqual(r["slots"], [
-            dict(slot="ext", spool_id=self.s, spool="Prusament PLA Black", needed_g=12.3, remaining_g=240.0, enough=True),
-            dict(slot="ams1", spool_id=None, spool=None, needed_g=5.0, remaining_g=None, enough=False)])
+            dict(slot="ext", label="External spool", spool_id=self.s, spool="Prusament PLA Black", needed_g=12.3, remaining_g=240.0, enough=True),
+            dict(slot="ams1", label="ams1", spool_id=None, spool=None, needed_g=5.0, remaining_g=None, enough=False)])
         short, = self.ok("check_plan", printer_id=self.p, plan=self.plan(ext=300))["slots"]
         self.assertEqual((short["enough"], short["remaining_g"]), (False, 240.0))
 
@@ -174,6 +174,41 @@ class TestPrinterAndJobs(Base):
         j, = self.ok("list_jobs")
         self.assertEqual((j["name"], j["printer"], j["state"]), ("cube", "A", "running"))
         self.assertEqual(self.ok("tracking_status"), {"note": None})
+
+
+class TestPrinterSlots(Base):
+    def test_labels(self):
+        from lynx_core.ui_api import slot_label
+        self.assertEqual(slot_label("ext"), "External spool")
+        self.assertEqual(slot_label("ams0-1"), "A2 (AMS-1, slot 2)")
+        self.assertEqual(slot_label("ams1-3"), "B4 (AMS-2, slot 4)")
+        self.assertEqual(slot_label("ams128-0"), "A (AMS HT-1)")
+        self.assertEqual(slot_label("3"), "3")
+
+    def test_slots_from_printer_or_fallback(self):
+        p = self.ok("add_printer", name="P1S", driver="bambu", serial="SN")["id"]
+        trays = [{"slot": "ext", "type": "", "exists": False},
+                 {"slot": "ams0-0", "type": "PETG", "color": "#C0C0C0", "exists": True},
+                 {"slot": "ams0-1", "type": "", "exists": False}]
+        seen = []
+
+        def status(sn):
+            seen.append(sn)
+            return {"trays": trays}
+        r = handle(self.c, {"id": 1, "op": "printer_slots", "args": {"printer_id": p}}, status)["result"]
+        self.assertEqual(seen, ["SN"])
+        self.assertTrue(r["connected"])
+        self.assertEqual([s["slot"] for s in r["slots"]], ["ext", "ams0-0", "ams0-1"])
+        self.assertIn("PETG #C0C0C0", r["slots"][1]["hint"])
+        self.assertIn("empty", r["slots"][2]["hint"])
+        # Not connected (or outside the app): the external spool and one AMS, plus a slot already in use.
+        fil = inv.add_filament(self.c, material="PLA")
+        inv.add_spool(self.c, filament_id=fil, initial_g=1000, printer_id=p, slot="ams1-2")
+        r = self.ok("printer_slots", printer_id=p)
+        self.assertFalse(r["connected"])
+        self.assertEqual([s["slot"] for s in r["slots"]], ["ext", "ams0-0", "ams0-1", "ams0-2", "ams0-3", "ams1-2"])
+        self.assertIsNotNone(r["slots"][-1]["spool_id"])
+        self.err("printer_slots", "does not exist", printer_id=99)
 
 
 class TestPush(unittest.TestCase):
