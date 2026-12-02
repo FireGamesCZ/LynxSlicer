@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-11-26.
+Last updated: 2026-12-02.
 
 ## Where things stand
 
@@ -102,6 +102,9 @@ Last updated: 2026-11-26.
 
 ## Open
 
+The general calibration procedure (basis for the wizard) is in [calibration.md](calibration.md).
+The owner's own results are kept outside the repository.
+
 To check by hand:
 - Filaments tab (main risk: which filament slot edits go to with two or more filaments):
   1. Tabs read Home, Prepare, Preview, Filaments, Device; Filaments shows the page tree
@@ -129,6 +132,15 @@ To check by hand:
   (slot name `ams128-0`?), a filament left unmapped, a print started from the SD card (must
   not take the project's plan), the job's `plan_json` has `slot_mapping`.
 - Record real traffic with `lynx/core/tools/bambu_record.py` to replace synthetic fixtures.
+
+Bugs seen by the user, not fixed:
+- Create Filament dialog, dark mode on Linux (2026-12-02): the printer checkboxes in "We could
+  create the filament presets for your following printer" are not drawn, only the names; the
+  names are not clickable (`create_checkbox` in `CreatePresetsDialog.cpp` binds nothing on the
+  label), so the dialog looks unusable. Some printers are listed twice. Check if upstream too.
+- Same dialog: the base preset list only offers filament presets the user has made visible
+  (`get_all_filament_presets` skips `!is_visible`), so Generic PETG HF is missing until it is
+  ticked in the filament selection. A base should be any system preset of the type.
 
 Not done yet:
 - Rename the application to LynxSlicer (then re-check that the Bambu network plug-in
