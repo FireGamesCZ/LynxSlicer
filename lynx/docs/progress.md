@@ -22,7 +22,7 @@ Last updated: 2026-12-02.
 | Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | done | Catch2 (slot naming, mapping JSON), unit tests; **no real AMS print yet** |
 | Filaments as a top-level tab (layout prototype) | works | headless screenshot 2026-11-26: tab shows the preset and its pages; **test script steps 2-11 not run** |
-| Upstream sync | merged upstream `04603d6ccd` (460 commits) on 2026-11-26 | full rebuild, Python + `fff_print` + `slic3rutils` suites pass |
+| Upstream sync | merged upstream `f11840579d` (153 commits) on 2026-12-02; before that `04603d6ccd` | deps + app rebuilt; Python 107, `fff_print` 862, `slic3rutils` 1786 pass |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
 
@@ -36,6 +36,9 @@ Last updated: 2026-12-02.
 | `9fb4da692d` | host functions, bundled plug-in, print tracker |
 | `c1f0817007`, `57624e2d79` | AMS filament-to-tray mapping on `PrintJobStarted`; only for project plates |
 | `11b56206b4` | merge of upstream main (460 commits) |
+| `67f297f267` | general calibration procedure (`calibration.md`) |
+| `d679c75d53`, `1476ecf80a` | Spools: no external-spool guess with an AMS; slot dropdown from what the printer reports, Bambu slot names |
+| `7860570b51` | merge of upstream main (153 commits; new header-only dep AsyncMqtt) |
 
 ## How to build, run, test
 
