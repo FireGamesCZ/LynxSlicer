@@ -137,7 +137,7 @@ class TestTracker(unittest.TestCase):
 
     def test_unknown_device_and_prepare_ignored(self):
         self.sent()
-        self.assertEqual(self.st("RUNNING", dev="OTHER"), [])
+        self.assertEqual([e["event"] for e in self.st("RUNNING", dev="OTHER")], ["unknown_printer"])  # no job
         self.assertEqual(self.st("PREPARE"), [])
         self.assertEqual(self.st("SLICING"), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM job").fetchone()[0], 0)
@@ -225,6 +225,13 @@ class TestTracker(unittest.TestCase):
         offline = self.t.sliced(STATS, device_status=lambda sn: None)
         self.assertEqual([s["slot"] for s in offline["slots"]], ["0"])
         self.assertEqual([s["slot"] for s in self.t.sliced(STATS)["slots"]], ["0"])
+
+    def test_unknown_device_is_reported_once(self):
+        self.assertEqual(self.st("IDLE", dev="WRONG"), [])
+        ev, = self.st("RUNNING", dev="WRONG")
+        self.assertEqual((ev["event"], ev["printer"]), ("unknown_printer", "WRONG"))
+        self.assertEqual(self.st("PAUSE", dev="WRONG"), [])
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM job").fetchone()[0], 0)
 
     def test_unknown_layer_is_manual_never_zero_grams(self):
         for state, extra in (("FAILED", {}), ("FAILED", {"print_error": CANCEL_ERROR}), ("IDLE", {})):

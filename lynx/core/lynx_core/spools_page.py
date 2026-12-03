@@ -145,7 +145,7 @@ PAGE = r"""<!doctype html>
           }); }); }); });
   }
 
-  var LABEL = { job_started: "Started", job_finished: "Finished", job_failed: "Failed", job_cancelled: "Cancelled", job_lost: "Ended unseen" };
+  var LABEL = { job_started: "Started", job_finished: "Finished", job_failed: "Failed", job_cancelled: "Cancelled", job_lost: "Ended unseen", unknown_printer: "Not tracked" };
   function spoolName(id) {
     var s = S.spools.filter(function (x) { return x.id === id; })[0];
     return s ? [s.vendor, s.material, s.name].filter(Boolean).join(" ") : "spool #" + id;

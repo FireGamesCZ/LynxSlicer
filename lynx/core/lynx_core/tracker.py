@@ -52,6 +52,7 @@ class Tracker:
         self.plans = {}  # plate index -> sliced plan, keyed by filament id
         self._pending = {}  # device id -> (plan, project name, time sent, slot mapping or None)
         self._lock = threading.Lock()  # guards plans and _pending: job_sent runs on a worker thread
+        self._unknown = set()  # device ids already reported as not matching any printer's serial
 
     def clear(self):
         with self._lock:
@@ -95,7 +96,13 @@ class Tracker:
     def state_changed(self, dev_id, status, state):
         printer = next((p for p in inv.list_printers(self.conn) if p["serial"] == dev_id), None)
         if printer is None:
-            return []
+            if dev_id in self._unknown or state not in ACTIVE:
+                return []
+            self._unknown.add(dev_id)  # once per session: a wrong serial must not stay silent
+            return [{"event": "unknown_printer", "printer": dev_id, "printer_id": None, "job": "A print",
+                     "deducted": [], "unassigned": [], "manual": False,
+                     "note": f"No printer here has the serial {dev_id}, so this print is not tracked. "
+                             "Set it under Printer serial (print tracking)."}]
         status = status or {}
         cur = status.get("job_id") or None
         cur = None if cur == "0" else cur
