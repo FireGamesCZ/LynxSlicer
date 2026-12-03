@@ -1,0 +1,31 @@
+#!/bin/bash
+# Install the built app (build/package) for the current user: a copy in ~/.local/opt/LynxSlicer,
+# a menu entry and a `lynxslicer` command. A copy, not a link, so a build in progress never
+# breaks the installed app. Run again after each build to update it.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+src="$repo/build/package"
+dest="$HOME/.local/opt/LynxSlicer"
+[ -x "$src/orca-slicer" ] || { echo "No build in $src; run ./build_linux.sh -s first." >&2; exit 1; }
+
+mkdir -p "$dest" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
+rsync -a --delete "$src/" "$dest/"
+ln -sf "$dest/orca-slicer" "$HOME/.local/bin/lynxslicer"
+cp "$repo/resources/images/OrcaSlicer.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/lynxslicer.svg"
+
+cat > "$HOME/.local/share/applications/lynxslicer.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=LynxSlicer
+GenericName=3D Printing Software
+Comment=OrcaSlicer fork with spool inventory
+Exec=$dest/orca-slicer %F
+Icon=lynxslicer
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+MimeType=model/stl;model/3mf;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;application/x-amf;
+StartupWMClass=orca-slicer
+EOF
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+echo "Installed $(git -C "$repo" rev-parse --short HEAD) to $dest"

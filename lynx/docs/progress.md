@@ -46,6 +46,9 @@ Last updated: 2026-12-03.
   memory once. Never run two builds at the same time; they share `build/`.
 - Run: `build/package/orca-slicer` from the repo root. `build/orca-slicer` one level up is
   a different script and does not work.
+- Install for daily use: `lynx/install-local.sh` copies `build/package` to
+  `~/.local/opt/LynxSlicer`, adds a "LynxSlicer" menu entry and a `lynxslicer` command. Rerun
+  after each build; the copy keeps a build in progress from breaking the installed app.
 - First start shows a small "Do you want to continue?" dialog about the TLS certificate
   store before the splash screen; it can hide behind other windows. Tick "Remember my
   choice".
