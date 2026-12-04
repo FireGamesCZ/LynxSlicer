@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-12-03.
+Last updated: 2026-12-04.
 
 ## Where things stand
 
@@ -17,7 +17,7 @@ Last updated: 2026-12-03.
 | Spools plug-in: inventory tab | works in the app | by hand (user): tab shows, a filament was added |
 | Per-layer statistics split by filament (C++) | done | Catch2 tests, CLI check |
 | Slice plan + "enough filament?" check | done, reviewed | unit tests; not yet seen in the app |
-| Print tracking through the host (deduct on finish, estimate on fail) | works | real P1S print 2026-12-03 deducted on finish; failed/cancelled print not yet tried |
+| Print tracking through the host (deduct on finish, estimate on fail) | works | real P1S prints: deducted on finish (2026-12-03); a print cancelled at about layer 65 of 350 (2026-12-04) was charged an estimate of 42 g of 180 g |
 | Host API `device_status`, `slice_statistics`; plate index in events | done, reviewed | builds; not exercised in the app |
 | Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | works | real P1S + AMS print 2026-12-03, two filaments (`ams0-0`, `ams0-1`): plan had `slot_mapping`, each spool charged its own grams; job name from the printer matched the sent name |
@@ -129,11 +129,9 @@ To check by hand:
   10. A changed nozzle temperature appears in the sliced G-code.
   11. Filament manager → edit a preset → Edit opens the tab with the combo disabled;
       leaving the tab reopens the edit dialog.
-- One real print with the plug-in enabled, and one cancelled print: does the job name from
-  the printer match the project name, does a cancel arrive with error code `0x0300400C`,
-  is the layer present at the end, how long from send to RUNNING.
 - AMS print (two filaments checked 2026-12-03). Still to check: one tray without a spool is
-  listed as unassigned; cancel gives per-spool estimates. Also check: external spool only (`ext`), AMS HT
+  listed as unassigned; cancel with two or more spools gives per-spool estimates (single-spool
+  cancel checked 2026-12-04). Also check: external spool only (`ext`), AMS HT
   (slot name `ams128-0`?), a filament left unmapped, a print started from the SD card (must
   not take the project's plan), the job's `plan_json` has `slot_mapping`.
 - Record real traffic with `lynx/core/tools/bambu_record.py` to replace synthetic fixtures.
