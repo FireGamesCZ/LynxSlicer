@@ -143,7 +143,8 @@ TEST_CASE("The layers of a two-filament plate list the filaments they extrude, t
     CHECK(statistics["layers"].back()["filaments"].size() == 2);
     // The tower's extrusions are in the layers; only flush that the G-code does not extrude (the nozzle volume
     // flushed as Unretracts between FLUSH_START and FLUSH_END tags) is in "flush" and has no layer. This
-    // plain G-code has none, so the sums agree up to rounding.
+    // plain G-code has none, so the sums agree up to rounding. The test printer parks the filament in a cooling
+    // tube, so the moves' E is about three times the plastic billed; the layers must still add up to the bill.
     for (const nlohmann::json &filament : summary["filaments"]) {
         CAPTURE(filament["id"]);
         CHECK(filament["flush"]["volume"].get<double>() == 0.);

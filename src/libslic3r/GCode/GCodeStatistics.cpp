@@ -149,17 +149,42 @@ std::string gcode_statistics_json(const GCodeProcessorResult &result)
                          { "filaments", filaments_json },
                          { "features", features_json(features) } };
 
+    // On printers that park the filament in a cooling tube (Prusa MMU), the processor bills only the filament
+    // pushed past the nozzle, while the moves' E also holds the loading and cooling moves. Scale each
+    // filament's layers to the billed amount so they add up to the summary.
+    // shortcut: the difference is spread over a filament's layers in proportion to its moves, not put on the
+    // layers whose tool changes caused it; upgrade if a per-layer estimate on such printers needs to be exact.
+    std::map<size_t, double> raw_volumes;
+    for (const Layer &layer : layers)
+        for (const auto &[filament, usage] : layer.filaments)
+            raw_volumes[filament] += usage.volume;
+    std::map<size_t, double> scales;
+    for (const auto &[filament, raw] : raw_volumes) {
+        const auto   total = stats.total_volumes_per_extruder.find(filament);
+        const auto   flush = stats.flush_per_filament.find(filament);
+        const double net   = (total == stats.total_volumes_per_extruder.end() ? 0. : total->second) -
+                           (flush == stats.flush_per_filament.end() ? 0. : flush->second);
+        scales[filament] = raw > 0. && net > 0. ? net / raw : 1.;
+    }
+
     json layers_json = json::array();
     for (const Layer &layer : layers) {
         // The extrusions only, wipe tower included: the flush of the summary has no layer.
-        json layer_filaments = json::array();
-        for (const auto &[filament, usage] : layer.filaments)
-            layer_filaments.push_back(json{ { "id", filament + 1 }, { "volume", rounded(usage.volume, 3) }, { "weight", rounded(usage.weight, 4) } });
+        json   layer_filaments = json::array();
+        double layer_volume = 0., layer_weight = 0.;
+        for (const auto &[filament, usage] : layer.filaments) {
+            const double scale = scales[filament];
+            layer_volume += scale * usage.volume;
+            layer_weight += scale * usage.weight;
+            layer_filaments.push_back(json{ { "id", filament + 1 },
+                                            { "volume", rounded(scale * usage.volume, 3) },
+                                            { "weight", rounded(scale * usage.weight, 4) } });
+        }
         layers_json.push_back(json{ { "z", rounded(layer.z, 3) },
                                     { "time", rounded(layer.total.time, 3) },
                                     { "travel_time", rounded(layer.travel_time, 3) },
-                                    { "volume", rounded(layer.total.volume, 3) },
-                                    { "weight", rounded(layer.total.weight, 4) },
+                                    { "volume", rounded(layer_volume, 3) },
+                                    { "weight", rounded(layer_weight, 4) },
                                     { "features", features_json(layer.features) },
                                     { "filaments", layer_filaments } });
     }

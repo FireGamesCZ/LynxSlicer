@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-13.
 
 ## Where things stand
 
@@ -22,7 +22,7 @@ Last updated: 2026-12-04.
 | Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | works | real P1S + AMS print 2026-12-03, two filaments (`ams0-0`, `ams0-1`): plan had `slot_mapping`, each spool charged its own grams; job name from the printer matched the sent name |
 | Filaments as a top-level tab (layout prototype) | works | headless screenshot 2026-11-26: tab shows the preset and its pages; **test script steps 2-11 not run** |
-| Upstream sync | merged upstream `f11840579d` (153 commits) on 2026-12-02; before that `04603d6ccd` | deps + app rebuilt; Python 107, `fff_print` 862, `slic3rutils` 1786 pass |
+| Upstream sync | merged upstream `44305b1178` (109 commits) on 2026-12-13; before that `f11840579d` | deps (SLVS) + app rebuilt; Python 108, `fff_print` 942, `slic3rutils` 1902 pass |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
 
@@ -42,7 +42,7 @@ Last updated: 2026-12-04.
 
 ## How to build, run, test
 
-- Build: `./build_linux.sh -s -j 8` (add `t` for tests). Unlimited parallelism ran out of
+- Build: `./build_linux.sh -s -j 12` (add `t` for tests; owner's choice, 16 threads, 31 GB). Unlimited parallelism ran out of
   memory once. Never run two builds at the same time; they share `build/`.
 - Run: `build/package/orca-slicer` from the repo root. `build/orca-slicer` one level up is
   a different script and does not work.
@@ -90,6 +90,10 @@ Last updated: 2026-12-04.
   mapping, so the tracker attaches no plan and asks for manual entry. On firmware
   without AMS-mapping support the dialog may leave a stale tray in `ams_mapping2`
   (`SelectMachine.cpp` ~1342); unconfirmed, not handled.
+- Since upstream #18260 the processor bills only filament pushed past the nozzle on printers that park
+  it in a cooling tube (non-Bambu single-extruder multi-material, Type 2 tower, ramming): the moves'
+  E there is about 3x the plastic. `GCodeStatistics.cpp` scales each filament's layers to the bill.
+  The summary's and layers' "features" are still the raw moves (upstream's).
 - Statistics `layers[i]` is printer layer `i + 1` (`M73 L`). Flush at filament changes has
   no layer in the data; `plan.py` spreads it in proportion to extrusion.
 - A user filament preset needs its `.info` sidecar and must inherit from an existing
