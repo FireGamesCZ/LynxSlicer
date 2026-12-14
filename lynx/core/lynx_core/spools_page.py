@@ -222,10 +222,12 @@ PAGE = r"""<!doctype html>
   function slotPicker(prSel, initial) {
     var sel = el("select"), hint = el("span", { className: "sub" }), asked = null, token = 0, first = true, done = true;
     function showHint() { var o = sel.options[sel.selectedIndex]; hint.textContent = o ? o.title : ""; }
-    function load() {
-      if (asked === prSel.value) return;  // a refill of the printer list keeps the loaded slots
+    function load(force) {
+      var same = asked === prSel.value;
+      if (same && force !== true) return;  // a refill of the printer list keeps the loaded slots; a refresh (force) re-reads them
       asked = prSel.value;
-      var keep = first ? initial : "", mine = ++token;  // only the first load starts on the spool's own slot
+      // only the first load starts on the spool's own slot; a forced reload of the same printer keeps the user's choice
+      var keep = first ? initial : same ? sel.value : "", mine = ++token;
       first = false;
       sel.textContent = ""; hint.textContent = "";
       sel.disabled = true;
@@ -251,7 +253,7 @@ PAGE = r"""<!doctype html>
         hint.textContent = "Could not load the slots: " + (err || "unknown error") + "; the spool will be saved as not loaded.";
       });
     }
-    prSel.addEventListener("change", load);
+    prSel.addEventListener("change", function () { load(); });
     sel.addEventListener("change", showHint);
     load();
     // ready(): false while the slots of a chosen printer are loading, so a submit must wait.
@@ -325,7 +327,7 @@ PAGE = r"""<!doctype html>
     F.sFil.value = v;
     if (F.sFil.selectedIndex < 0 && S.filaments.length) F.sFil.selectedIndex = 0;
     fillPrinters(F.sPr);
-    F.sSlot.load();
+    F.sSlot.load(true);  // slot assignments may have changed elsewhere on the page
     var ev = F.eP.value;
     F.eP.textContent = "";
     S.printers.forEach(function (p) { F.eP.appendChild(option(p.id, p.name)); });
