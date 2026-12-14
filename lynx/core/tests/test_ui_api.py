@@ -245,3 +245,58 @@ class TestPush(unittest.TestCase):
                 f.write(body)
             if shutil.which("node"):
                 subprocess.run(["node", "--check", script], check=True)
+
+
+class TestEditDelete(Base):
+    def test_update_filament_sets_clears_and_keeps(self):
+        f = self.ok("add_filament", material="PLA", vendor="Prusament", color_hex="#112233", spool_tare_g=200,
+                    price_per_kg=25)["id"]
+        self.ok("update_filament", filament_id=f, name="Galaxy", vendor=None, spool_tare_g=180)
+        row, = self.ok("list_filaments")
+        self.assertEqual((row["name"], row["vendor"], row["spool_tare_g"]), ("Galaxy", None, 180))
+        self.assertEqual((row["material"], row["color_hex"], row["price_per_kg"]), ("PLA", "#112233", 25))  # not sent
+        self.ok("update_filament", filament_id=f, color_hex=None, name="")
+        row, = self.ok("list_filaments")
+        self.assertEqual((row["color_hex"], row["name"]), (None, None))
+
+    def test_update_filament_refuses_bad_input(self):
+        f = self.ok("add_filament", material="PLA")["id"]
+        self.err("update_filament", "material is required", filament_id=f, material=None)
+        self.err("update_filament", "material is required", filament_id=f, material="")
+        self.err("update_filament", "diameter_mm is required", filament_id=f, diameter_mm=None)
+        self.err("update_filament", "#RRGGBB", filament_id=f, color_hex="red")
+        self.err("update_filament", "nothing to change", filament_id=f)
+        self.err("update_filament", "does not exist", filament_id=f + 1, name="x")
+        self.err("update_filament", "missing argument", filament_id=None, name="x")
+
+    def test_nulls_still_mean_not_given_elsewhere(self):
+        self.ok("add_filament", material="PLA", vendor=None)
+        self.assertEqual(self.ok("list_filaments")[0]["diameter_mm"], 1.75)
+
+    def test_delete_filament_only_without_spools(self):
+        f = self.ok("add_filament", material="PLA")["id"]
+        g = self.ok("add_filament", material="PETG")["id"]
+        p = self.ok("add_printer", name="P1P", driver="bambu")["id"]
+        inv.set_calibration(self.c, g, p, 0.4, "flow_ratio", 0.98, "calibrated")
+        s = self.ok("add_spool", filament_id=f, initial_g=1000)["id"]
+        self.ok("archive_spool", spool_id=s)
+        self.err("delete_filament", "has 1 spool,", filament_id=f)  # archived spools keep their history
+        self.ok("delete_filament", filament_id=g)
+        self.assertEqual([r["id"] for r in self.ok("list_filaments")], [f])
+        self.assertEqual(inv.get_calibrations(self.c, g, p, 0.4), {})
+        self.err("delete_filament", "does not exist", filament_id=g)
+
+    def test_delete_printer_unloads_spools(self):
+        f = self.ok("add_filament", material="PLA")["id"]
+        p = self.ok("add_printer", name="P1P", driver="bambu")["id"]
+        s = self.ok("add_spool", filament_id=f, initial_g=1000, printer_id=p, slot="ext")["id"]
+        self.ok("delete_printer", printer_id=p)
+        self.assertEqual(self.ok("list_printers"), [])
+        spool, = self.ok("list_spools")
+        self.assertEqual((spool["id"], spool["location"]), (s, "Not loaded"))
+
+    def test_delete_printer_refused_with_print_history(self):
+        p = self.ok("add_printer", name="P1P", driver="bambu")["id"]
+        inv.start_job(self.c, p, "benchy", {"slots": {}})
+        self.err("delete_printer", "clear its serial", printer_id=p)
+        self.assertEqual(len(self.ok("list_printers")), 1)

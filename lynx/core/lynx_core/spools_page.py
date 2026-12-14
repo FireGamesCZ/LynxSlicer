@@ -34,6 +34,8 @@ PAGE = r"""<!doctype html>
   #error { background:var(--errbg); color:var(--bad); border:1px solid var(--bad); border-radius:6px; padding:8px 12px; margin-bottom:12px; }
   #error[hidden] { display:none; }
   ul { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:8px; }
+  li.item { border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  li.item .head { gap:8px; } .swatch.small { width:16px; height:16px; }
   li.spool { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   .head { display:flex; gap:10px; align-items:center; }
   .swatch { width:28px; height:28px; border-radius:50%; border:1px solid var(--line); flex:none; }
@@ -61,6 +63,11 @@ PAGE = r"""<!doctype html>
 <div id="error" role="alert" hidden></div>
 <div id="lastslice" role="status" hidden></div>
 <div id="forms"></div>
+<details id="filaments"><summary>Filaments</summary><ul id="filament-list" aria-label="Filaments"></ul>
+<p id="nofilaments" class="empty-note">No filaments yet.</p></details>
+<details id="printers"><summary>Printers</summary>
+<p class="sub">Prints are matched to a printer by its serial number (OrcaSlicer's device id). Clear the serial to stop tracking it.</p>
+<ul id="printer-list" aria-label="Printers"></ul><p id="noprinters" class="empty-note">No printers yet.</p></details>
 <details id="activity" open><summary>Activity</summary>
 <p id="tracking" class="empty-note" role="status" hidden></p>
 <ul id="events" aria-label="Print activity" aria-live="polite"></ul>
@@ -73,7 +80,7 @@ PAGE = r"""<!doctype html>
 <script>
 (function () {
   "use strict";
-  var S = { filaments: [], printers: [], spools: [], jobs: [], events: [], open: null, usage: [], focus: null };
+  var S = { filaments: [], printers: [], spools: [], jobs: [], events: [], open: null, usage: [], focus: null, edit: null };
   var evSeq = 0;
   var pending = {}, nextId = 1;
 
@@ -282,17 +289,6 @@ PAGE = r"""<!doctype html>
     var spoolNote = el("p", { className: "empty-note" }, "Add a filament first.");
     box.appendChild(el("details", {}, el("summary", {}, "Add spool"), spoolNote, spoolForm));
 
-    var eP = printerSelect(), eSer = el("input", { placeholder: "serial number" }), eBtn = el("button", { type: "submit", className: "primary" }, "Save serial");
-    eP.firstChild.remove(); // no "Not loaded" entry here
-    eP.addEventListener("change", function () { var p = S.printers.filter(function (x) { return String(x.id) === eP.value; })[0]; eSer.value = p && p.serial || ""; });
-    box.appendChild(el("details", {}, el("summary", {}, "Printer serial (print tracking)"),
-      el("p", { className: "sub" }, "Prints are matched to a printer by its serial number (OrcaSlicer's device id). Leave empty to stop tracking it."),
-      el("form", { onsubmit: function (e) {
-        e.preventDefault();
-        if (eP.value === "") return;
-        send(eBtn, "update_printer", { printer_id: Number(eP.value), serial: eSer.value.trim() }, refresh);
-      } }, field("Printer", eP), field("Serial", eSer), eBtn)));
-
     var pName = el("input", { required: true }), pSer = el("input"), pDrv = el("select", {}, option("bambu", "Bambu"), option("prusalink", "PrusaLink"));
     var addPrinter = el("button", { type: "submit", className: "primary" }, "Add printer");
     box.appendChild(el("details", {}, el("summary", {}, "Add printer"),
@@ -301,7 +297,7 @@ PAGE = r"""<!doctype html>
         var form = e.target;
         send(addPrinter, "add_printer", { name: str(pName.value), driver: pDrv.value, serial: str(pSer.value) }, function () { form.reset(); refresh(); });
       } }, field("Name", pName), field("Driver", pDrv), field("Serial (optional)", pSer), addPrinter)));
-    F = { eP: eP, eSer: eSer, sFil: sFil, sPr: sPr, sSlot: sSlot, spoolForm: spoolForm, spoolNote: spoolNote };
+    F = { sFil: sFil, sPr: sPr, sSlot: sSlot, spoolForm: spoolForm, spoolNote: spoolNote };
   }
 
   function updateForms() {
@@ -314,11 +310,6 @@ PAGE = r"""<!doctype html>
     if (F.sFil.selectedIndex < 0 && S.filaments.length) F.sFil.selectedIndex = 0;
     fillPrinters(F.sPr);
     F.sSlot.load();
-    var ev = F.eP.value;
-    F.eP.textContent = "";
-    S.printers.forEach(function (p) { F.eP.appendChild(option(p.id, p.name)); });
-    F.eP.value = ev;
-    if (F.eP.selectedIndex < 0 && S.printers.length) { F.eP.selectedIndex = 0; F.eP.dispatchEvent(new Event("change")); }
     F.spoolForm.hidden = S.filaments.length === 0;
     F.spoolNote.hidden = S.filaments.length > 0;
   }
@@ -371,8 +362,87 @@ PAGE = r"""<!doctype html>
     send(btn, op, args, function () { S.focus = { key: key(S.open.id, "history") }; refresh(); });
   }
 
+  // Filament and printer rows: Edit opens a form in the row, Delete asks first. S.edit = {kind, id, mode}.
+  function ekey(kind, id, mode) { return kind + id + "-" + mode; }
+  function editBtn(kind, id, mode, label) {
+    var open = !!S.edit && S.edit.kind === kind && S.edit.id === id && S.edit.mode === mode;
+    return el("button", { type: "button", "aria-expanded": String(open), "data-key": ekey(kind, id, mode), onclick: function () {
+      S.edit = open ? null : { kind: kind, id: id, mode: mode };
+      S.focus = { key: ekey(kind, id, mode), panel: !open, list: kind };
+      render();
+    } }, label);
+  }
+  function editDone(btn, op, args) {
+    var k = ekey(S.edit.kind, S.edit.id, S.edit.mode), list = S.edit.kind;
+    send(btn, op, args, function () { S.edit = null; S.focus = { key: k, list: list }; refresh(); });
+  }
+  function filamentName(f) { return [f.vendor, f.material, f.name].filter(Boolean).join(" "); }
+  function filamentEditor(f) {
+    var mat = el("input", { required: true, value: f.material || "" }), ven = el("input", { value: f.vendor || "" }),
+        name = el("input", { value: f.name || "" }), col = el("input", { type: "color", value: f.color_hex || "#888888" }),
+        useCol = el("input", { type: "checkbox", checked: !!f.color_hex });
+    function n(v) { return el("input", { type: "number", min: "0", step: "any", value: v == null ? "" : v }); }
+    var tare = n(f.spool_tare_g), dens = n(f.density_g_cm3), price = n(f.price_per_kg), dia = n(f.diameter_mm);
+    dia.required = true;
+    col.addEventListener("input", function () { useCol.checked = true; });
+    var b = el("button", { type: "submit", className: "primary" }, "Save");
+    return el("form", { onsubmit: function (e) {
+      e.preventDefault();
+      // Every field shown is sent; an empty one clears the value (update_filament takes null as "clear").
+      editDone(b, "update_filament", { filament_id: f.id, material: str(mat.value), vendor: str(ven.value), name: str(name.value),
+        color_hex: useCol.checked ? col.value : null, spool_tare_g: num(tare.value), density_g_cm3: num(dens.value),
+        price_per_kg: num(price.value), diameter_mm: num(dia.value) });
+    } }, field("Material", mat), field("Vendor", ven), field("Name", name), field("Colour", col),
+      field("Use this colour (otherwise none)", useCol), field("Empty spool weight (g)", tare), field("Density (g/cm³)", dens),
+      field("Price per kg", price), field("Diameter (mm)", dia), b);
+  }
+  function printerEditor(p) {
+    var name = el("input", { required: true, value: p.name || "" }), ser = el("input", { value: p.serial || "", placeholder: "serial number" }),
+        host = el("input", { value: p.host || "", placeholder: "IP address or host name" });
+    var b = el("button", { type: "submit", className: "primary" }, "Save");
+    return el("form", { onsubmit: function (e) {
+      e.preventDefault();
+      // update_printer: an empty text clears that field.
+      editDone(b, "update_printer", { printer_id: p.id, name: name.value.trim(), serial: ser.value.trim(), host: host.value.trim() });
+    } }, field("Name", name), field("Serial", ser), field("Address", host), b);
+  }
+  function confirmDelete(kind, id, what, note) {
+    var op = kind === "filament" ? "delete_filament" : "delete_printer", args = {};
+    args[kind + "_id"] = id;
+    return el("div", {}, "Delete " + what + "? " + note + " ",
+      el("button", { type: "button", className: "primary", onclick: function (e) { editDone(e.currentTarget, op, args); } }, "Delete"));
+  }
+  function renderManage() {
+    var fl = document.getElementById("filament-list"), pl = document.getElementById("printer-list");
+    fl.textContent = ""; pl.textContent = "";
+    document.getElementById("nofilaments").hidden = S.filaments.length > 0;
+    document.getElementById("noprinters").hidden = S.printers.length > 0;
+    S.filaments.forEach(function (f) {
+      var sw = el("span", { className: "swatch small", "aria-hidden": "true" });
+      if (f.color_hex) sw.style.background = f.color_hex;
+      var e = S.edit && S.edit.kind === "filament" && S.edit.id === f.id ? S.edit.mode : null;
+      fl.appendChild(el("li", { className: "item" },
+        el("div", { className: "head" }, sw, el("div", { className: "grow" }, filamentName(f)),
+          el("div", { className: "actions" }, editBtn("filament", f.id, "edit", "Edit"), editBtn("filament", f.id, "delete", "Delete"))),
+        e === "edit" ? el("div", { className: "panel" }, filamentEditor(f)) : null,
+        e === "delete" ? el("div", { className: "panel" }, confirmDelete("filament", f.id, filamentName(f),
+          "Only a filament without spools can be deleted; its calibration values go with it.")) : null));
+    });
+    S.printers.forEach(function (p) {
+      var e = S.edit && S.edit.kind === "printer" && S.edit.id === p.id ? S.edit.mode : null;
+      pl.appendChild(el("li", { className: "item" },
+        el("div", { className: "head" }, el("div", { className: "grow" }, p.name,
+          el("div", { className: "sub" }, (p.driver === "bambu" ? "Bambu" : "PrusaLink") + (p.serial ? ", serial " + p.serial : ", not tracked"))),
+          el("div", { className: "actions" }, editBtn("printer", p.id, "edit", "Edit"), editBtn("printer", p.id, "delete", "Delete"))),
+        e === "edit" ? el("div", { className: "panel" }, printerEditor(p)) : null,
+        e === "delete" ? el("div", { className: "panel" }, confirmDelete("printer", p.id, p.name,
+          "Its spools become not loaded. A printer with tracked prints cannot be deleted.")) : null));
+    });
+  }
+
   function render() {
     updateForms();
+    renderManage();
     renderActivity();
     var list = document.getElementById("spools");
     list.textContent = "";
@@ -401,8 +471,9 @@ PAGE = r"""<!doctype html>
     // Every action rebuilds the list: put keyboard focus back (first field of a freshly opened panel, else the trigger).
     var f = S.focus; S.focus = null;
     if (f) {
-      var t = (f.panel && list.querySelector(".panel input, .panel select, .panel button")) ||
-              list.querySelector('[data-key="' + f.key + '"]') || document.querySelector("h1");
+      var where = f.list ? document.getElementById(f.list + "-list") : list;
+      var t = (f.panel && where.querySelector(".panel input, .panel select, .panel button")) ||
+              where.querySelector('[data-key="' + f.key + '"]') || document.querySelector("h1");
       t.focus();
     }
   }
