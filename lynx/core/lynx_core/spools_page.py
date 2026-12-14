@@ -151,8 +151,8 @@ PAGE = r"""<!doctype html>
       btn.disabled = false;
       if (!(m && m.conflict)) return;
       function resend(held) { var a = {}; a[m.arg || "replace"] = held; send(btn, op, Object.assign({}, args, a), done, st); }
-      if (btn.isConnected) { if (st) st.ask = { err: err, held: m.held_id, args: args }; askReplace(btn, err, m.held_id, resend, st, m.action); }
-      else if (st && S.open === st) { st.ask = { err: err, held: m.held_id, args: args }; render(); }  // the panel was rebuilt meanwhile
+      if (btn.isConnected) { if (st) st.ask = { err: err, held: m.held_id, args: args, arg: m.arg, action: m.action }; askReplace(btn, err, m.held_id, resend, st, m.action); }
+      else if (st && (S.open === st || S.edit === st)) { st.ask = { err: err, held: m.held_id, args: args, arg: m.arg, action: m.action }; render(); }  // the panel was rebuilt meanwhile
       else showError(err);
     });
   }
@@ -439,17 +439,28 @@ PAGE = r"""<!doctype html>
   }
   function editDone(btn, op, args) {
     var k = ekey(S.edit.kind, S.edit.id, S.edit.mode), list = S.edit.kind;
-    send(btn, op, args, function () { S.edit = null; S.focus = { key: k, list: list }; refresh(); });
+    send(btn, op, args, function () { S.edit = null; S.focus = { key: k, list: list }; refresh(); }, S.edit);
+  }
+  // Keep an Edit-form field's value in S.edit.d (and which field has focus) so a re-render that rebuilds the form restores them.
+  function draft(name, input) {
+    var d = S.edit.d || (S.edit.d = {}), e = S.edit, prop = input.type === "checkbox" ? "checked" : "value";
+    if (name in d) input[prop] = d[name];
+    function save() { d[name] = input[prop]; }
+    input.addEventListener("input", save); input.addEventListener("change", save);
+    input.addEventListener("focus", function () { e.f = name; });
+    if (e.f === name) setTimeout(function () { if (input.isConnected && S.edit === e && document.activeElement === document.body) input.focus(); }, 0);
+    return input;
   }
   function filamentName(f) { return [f.vendor, f.material, f.name].filter(Boolean).join(" "); }
   function filamentEditor(f) {
-    var mat = el("input", { required: true, value: f.material || "" }), ven = el("input", { value: f.vendor || "" }),
-        name = el("input", { value: f.name || "" }), col = el("input", { type: "color", value: f.color_hex || "#888888" }),
+    var mat = draft("material", el("input", { required: true, value: f.material || "" })), ven = draft("vendor", el("input", { value: f.vendor || "" })),
+        name = draft("name", el("input", { value: f.name || "" })), col = el("input", { type: "color", value: f.color_hex || "#888888" }),
         useCol = el("input", { type: "checkbox", checked: !!f.color_hex });
-    function n(v) { return el("input", { type: "number", min: "0", step: "any", value: v == null ? "" : v }); }
-    var tare = n(f.spool_tare_g), dens = n(f.density_g_cm3), price = n(f.price_per_kg), dia = n(f.diameter_mm);
+    function n(k, v) { return draft(k, el("input", { type: "number", min: "0", step: "any", value: v == null ? "" : v })); }
+    var tare = n("tare", f.spool_tare_g), dens = n("dens", f.density_g_cm3), price = n("price", f.price_per_kg), dia = n("dia", f.diameter_mm);
     dia.required = true;
-    col.addEventListener("input", function () { useCol.checked = true; });
+    draft("color", col); draft("useCol", useCol);
+    col.addEventListener("input", function () { useCol.checked = true; S.edit.d.useCol = true; });
     var b = el("button", { type: "submit", className: "primary" }, "Save");
     return el("form", { onsubmit: function (e) {
       e.preventDefault();
@@ -462,8 +473,9 @@ PAGE = r"""<!doctype html>
       field("Price per kg", price), field("Diameter (mm)", dia), b);
   }
   function printerEditor(p) {
-    var name = el("input", { required: true, value: p.name || "" }), ser = el("input", { value: p.serial || "", placeholder: "serial number" }),
-        host = el("input", { value: p.host || "", placeholder: "IP address or host name" });
+    var name = draft("name", el("input", { required: true, value: p.name || "" })),
+        ser = draft("serial", el("input", { value: p.serial || "", placeholder: "serial number" })),
+        host = draft("host", el("input", { value: p.host || "", placeholder: "IP address or host name" }));
     var b = el("button", { type: "submit", className: "primary" }, "Save");
     return el("form", { onsubmit: function (e) {
       e.preventDefault();
@@ -474,8 +486,13 @@ PAGE = r"""<!doctype html>
   function confirmDelete(kind, id, what, note) {
     var op = kind === "filament" ? "delete_filament" : "remove_printer", args = {};
     args[kind + "_id"] = id;
-    return el("div", {}, "Delete " + what + "? " + note + " ",
-      el("button", { type: "button", className: "primary", onclick: function (e) { editDone(e.currentTarget, op, args); } }, "Delete"));
+    var db = el("button", { type: "button", className: "primary", onclick: function (e) { editDone(e.currentTarget, op, args); } }, "Delete"),
+        o = S.edit, q = o.ask;
+    if (q) {  // a conflict is pending: show its prompt again on the rebuilt confirmation
+      setTimeout(function () { if (db.isConnected && S.edit === o && o.ask === q) askReplace(db, q.err, q.held,
+        function (h) { var a = {}; a[q.arg || "replace"] = h; editDone(db, op, Object.assign({}, q.args, a)); }, o, q.action); }, 0);
+    }
+    return el("div", {}, "Delete " + what + "? " + note + " ", db);
   }
   function renderManage() {
     var fl = document.getElementById("filament-list"), pl = document.getElementById("printer-list");

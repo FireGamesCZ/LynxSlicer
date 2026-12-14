@@ -103,7 +103,7 @@ class Tracker:
             return [{"event": "unknown_printer", "printer": dev_id, "printer_id": None, "job": "A print",
                      "deducted": [], "unassigned": [], "manual": False,
                      "note": f"No printer here has the serial {dev_id}, so this print is not tracked. "
-                             "Set it under Printer serial (print tracking)."}]
+                             "Set its serial under Printers, Edit."}]
         status = status or {}
         cur = status.get("job_id") or None
         cur = None if cur == "0" else cur
