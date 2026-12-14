@@ -54,7 +54,14 @@ class TestFlow(Base):
         p = self.ok("add_printer", name="X", driver="prusalink", host="10.0.0.2")["id"]
         a = self.ok("add_spool", filament_id=f, initial_g=500)["id"]
         b = self.ok("add_spool", filament_id=f, initial_g=500, printer_id=p, slot="t1")["id"]
-        self.ok("assign_spool", spool_id=a, printer_id=p, slot="t1")
+        r = self.call("assign_spool", spool_id=a, printer_id=p, slot="t1")
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["conflict"])
+        self.assertIn(f"t1 holds spool #{b} (PETG); replace it?", r["error"])
+        r = self.call("add_spool", filament_id=f, initial_g=1, printer_id=p, slot="t1")
+        self.assertTrue(r["conflict"])
+        self.ok("assign_spool", spool_id=b, printer_id=p, slot="t1")  # its own slot is no conflict
+        self.ok("assign_spool", spool_id=a, printer_id=p, slot="t1", replace=True)
         by_id = {s["id"]: s["location"] for s in self.ok("list_spools")}
         self.assertEqual(by_id, {a: "X / t1", b: "Not loaded"})
 
