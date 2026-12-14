@@ -167,14 +167,11 @@ To check by hand:
   not take the project's plan), the job's `plan_json` has `slot_mapping`.
 - Record real traffic with `lynx/core/tools/bambu_record.py` to replace synthetic fixtures.
 
-Bugs seen by the user, not fixed:
-- Create Filament dialog, dark mode on Linux (2026-12-02): the printer checkboxes in "We could
-  create the filament presets for your following printer" are not drawn, only the names; the
-  names are not clickable (`create_checkbox` in `CreatePresetsDialog.cpp` binds nothing on the
-  label), so the dialog looks unusable. Some printers are listed twice. Check if upstream too.
-- Same dialog: the base preset list only offers filament presets the user has made visible
-  (`get_all_filament_presets` skips `!is_visible`), so Generic PETG HF is missing until it is
-  ticked in the filament selection. A base should be any system preset of the type.
+Create Filament dialog bugs (seen 2026-12-02) fixed 2026-12-14 in `CreatePresetsDialog.cpp`, upstream has them
+too: printer list background in dark mode (checkboxes were the colour of the panel), clickable printer
+names, one entry per printer with the most specific preset as its base (one naming the printer before a
+generic template), hidden system presets offered as bases when they name a visible printer. Not seen in the
+app yet. The Create Printer dialog uses the same #EEEEEE list panel and probably has the same dark-mode issue.
 
 Not done yet:
 - Re-check by hand after the rename: the Bambu network plug-in loads and the P1P connects; the data

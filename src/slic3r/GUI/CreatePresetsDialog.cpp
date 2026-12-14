@@ -42,6 +42,7 @@
 #include "slic3r/GUI/ParamsDialog.hpp"
 #include <vector>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <openssl/md5.h>
@@ -376,6 +377,19 @@ static void get_filament_compatible_printer(Preset* preset, std::vector<std::str
     }
 }
 
+// A click on the label toggles its check box and sends the same event as a click on the box.
+static void toggle_on_label_click(wxStaticText *label, ::CheckBox *checkbox)
+{
+    label->Bind(wxEVT_LEFT_DOWN, [checkbox](wxMouseEvent &) {
+        if (!checkbox->IsEnabled()) return;
+        checkbox->SetValue(!checkbox->GetValue());
+        wxCommandEvent evt(wxEVT_TOGGLEBUTTON, checkbox->GetId());
+        evt.SetEventObject(checkbox);
+        evt.SetInt(checkbox->GetValue());
+        checkbox->GetEventHandler()->ProcessEvent(evt);
+    });
+}
+
 static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& preset_name, std::vector<std::pair<::CheckBox*, Preset*>>& preset_checkbox)
 {
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
@@ -386,6 +400,7 @@ static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& p
     wxStaticText *preset_name_str = new wxStaticText(parent, wxID_ANY, preset_name);
     wxToolTip *   toolTip         = new wxToolTip(preset_name);
     preset_name_str->SetToolTip(toolTip);
+    toggle_on_label_click(preset_name_str, checkbox);
     sizer->Add(preset_name_str, 0, wxLEFT, 5);
     return sizer;
 }
@@ -397,6 +412,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, std::string &compatible_pri
     sizer->Add(checkbox, 0, 0, 0);
     ptinter_compatible_filament_preset[checkbox] = std::make_pair(compatible_printer, preset);
     wxStaticText *preset_name_str = new wxStaticText(parent, wxID_ANY, wxString::FromUTF8(compatible_printer));
+    toggle_on_label_click(preset_name_str, checkbox);
     sizer->Add(preset_name_str, 0, wxLEFT, 5);
     return sizer;
 }
@@ -409,6 +425,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, wxString &preset_name, std:
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, into_u8(preset_name)));
     wxStaticText *preset_name_str = new wxStaticText(parent, wxID_ANY, preset_name);
+    toggle_on_label_click(preset_name_str, checkbox);
     sizer->Add(preset_name_str, 0, wxLEFT, 5);
     return sizer;
 }
@@ -743,6 +760,7 @@ CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
 {
     m_create_type.base_filament = _L("Create Based on Current Filament");
     m_create_type.base_filament_preset = _L("Copy Current Filament Preset ");
+    get_all_visible_printer_name(); // the filament filter below needs it
     get_all_filament_presets();
 
 	this->SetBackgroundColour(*wxWHITE);
@@ -789,7 +807,6 @@ CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
     m_main_sizer->Add(m_scrolled_preset_panel, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
     m_main_sizer->Add(create_dialog_buttons(), 0, wxEXPAND);
 
-    get_all_visible_printer_name();
     select_curr_radiobox(m_create_type_btns, 0);
 
     this->SetSizer(m_main_sizer);
@@ -1084,6 +1101,19 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         } else {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " not find filament_id corresponding to the type: and the type is" << filament_type;
         }
+        // Several presets of one filament can list the same printer, and each would create a preset with the same name:
+        // show the printer once, with the most specific preset: one naming the printer in compatible_printers before a
+        // generic one (empty list), then visible before hidden, system before user, then by name.
+        auto rank = [](const std::pair<std::string, Preset *> &p) {
+            const auto *cp = p.second->config.option<ConfigOptionStrings>("compatible_printers");
+            return std::make_tuple(p.first, cp == nullptr || cp->values.empty(), !p.second->is_visible, !p.second->is_system, p.second->name);
+        };
+        std::stable_sort(printer_name_to_filament_preset.begin(), printer_name_to_filament_preset.end(),
+                         [&rank](const auto &a, const auto &b) { return rank(a) < rank(b); });
+        std::set<std::string> listed_printers;
+        printer_name_to_filament_preset.erase(std::remove_if(printer_name_to_filament_preset.begin(), printer_name_to_filament_preset.end(),
+                                                             [&listed_printers](const std::pair<std::string, Preset *> &p) { return !listed_printers.insert(p.first).second; }),
+                                              printer_name_to_filament_preset.end());
         sort_printer_by_nozzle(printer_name_to_filament_preset);
         for (std::pair<std::string, Preset *> printer_to_preset : printer_name_to_filament_preset)
             m_filament_presets_sizer->Add(create_checkbox(m_filament_preset_panel, printer_to_preset.first, printer_to_preset.second, m_filament_preset), 0,
@@ -1111,7 +1141,8 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_for_printer_item(
 {
     wxBoxSizer *vertical_sizer = new wxBoxSizer(wxVERTICAL);
     m_filament_preset_panel = new wxPanel(m_scrolled_preset_panel, wxID_ANY);
-    m_filament_preset_panel->SetBackgroundColour(PRINTER_LIST_COLOUR);
+    // #EEEEEE maps to nearly the check box border colour in dark mode; white maps to the window background
+    m_filament_preset_panel->SetBackgroundColour(wxGetApp().dark_mode() ? *wxWHITE : PRINTER_LIST_COLOUR);
     m_filament_preset_panel->SetSize(PRINTER_LIST_SIZE);
     m_filament_presets_sizer = new wxGridSizer(3, FromDIP(5), FromDIP(5));
     m_filament_preset_panel->SetSizer(m_filament_presets_sizer);
@@ -1441,6 +1472,7 @@ void CreateFilamentPresetDialog::get_filament_presets_by_machine()
     PresetBundle *                                         preset_bundle = wxGetApp().preset_bundle;
     for (std::pair<std::string, Preset*> filament_preset : m_all_presets_map) {
         Preset *    preset      = filament_preset.second;
+        if (!preset->is_visible) continue; // hidden presets are only bases in the "based on filament" flow
         auto    compatible_printers = preset->config.option<ConfigOptionStrings>("compatible_printers", true);
         if (!compatible_printers || compatible_printers->values.empty()) {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "there is a preset has no compatible printers and the preset name is: " << preset->name;
@@ -1555,7 +1587,14 @@ void CreateFilamentPresetDialog::get_all_filament_presets()
         auto filament_type = preset.config.option<ConfigOptionStrings>("filament_type");
         if (filament_type && filament_type->values.size())
             m_system_filament_types_set.insert(filament_type->values[0]);
-        if (!preset.is_visible) continue;
+        // A preset hidden in the filament selection is still offered as a base when it is a system preset whose
+        // compatible_printers explicitly names an installed (visible) printer; hidden generic presets (empty list) stay out.
+        if (!preset.is_visible) {
+            auto cp = preset.config.option<ConfigOptionStrings>("compatible_printers");
+            if (!preset.is_system || cp == nullptr ||
+                std::none_of(cp->values.begin(), cp->values.end(), [this](const std::string &n) { return m_visible_printers.count(n) > 0; }))
+                continue;
+        }
         std::string filament_preset_name        = preset.name;
         Preset *filament_preset                 = new Preset(preset);
         m_all_presets_map[filament_preset_name] = filament_preset;
