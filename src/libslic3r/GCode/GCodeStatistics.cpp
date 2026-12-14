@@ -172,21 +172,23 @@ std::string gcode_statistics_json(const GCodeProcessorResult &result)
     for (const Layer &layer : layers) {
         // The extrusions only, wipe tower included: the flush of the summary has no layer.
         json   layer_filaments = json::array();
-        double layer_volume = 0., layer_weight = 0., raw_layer_volume = 0.;
+        double layer_volume = 0., layer_weight = 0., raw_layer_volume = 0., raw_layer_weight = 0.;
         for (const auto &[filament, usage] : layer.filaments) {
             const double scale = scales[filament];
             raw_layer_volume += usage.volume;
+            raw_layer_weight += usage.weight;
             layer_volume += scale * usage.volume;
             layer_weight += scale * usage.weight;
             layer_filaments.push_back(json{ { "id", filament + 1 },
                                             { "volume", rounded(scale * usage.volume, 3) },
                                             { "weight", rounded(scale * usage.weight, 4) } });
         }
-        const double ratio = raw_layer_volume > 0. ? layer_volume / raw_layer_volume : 1.;
+        const double volume_ratio = raw_layer_volume > 0. ? layer_volume / raw_layer_volume : 1.;
+        const double weight_ratio = raw_layer_weight > 0. ? layer_weight / raw_layer_weight : 1.;
         std::map<ExtrusionRole, Usage> layer_features = layer.features;
         for (auto &[role, usage] : layer_features) {
-            usage.volume *= ratio;
-            usage.weight *= ratio;
+            usage.volume *= volume_ratio;
+            usage.weight *= weight_ratio;
         }
         layers_json.push_back(json{ { "z", rounded(layer.z, 3) },
                                     { "time", rounded(layer.total.time, 3) },

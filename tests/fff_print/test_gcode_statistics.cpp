@@ -138,9 +138,12 @@ TEST_CASE("The layers of a two-filament plate list the filaments they extrude, t
             weight += filament["weight"].get<double>();
         }
         CHECK_THAT(weight, Catch::Matchers::WithinAbs(layer["weight"].get<double>(), 1e-3));
-        double features_volume = 0.;
-        for (const auto &feature : layer["features"])
+        double features_volume = 0., features_weight = 0.;
+        for (const auto &feature : layer["features"]) {
             features_volume += feature["volume"].get<double>();
+            features_weight += feature["weight"].get<double>();
+        }
+        CHECK_THAT(features_weight, Catch::Matchers::WithinAbs(layer["weight"].get<double>(), 1e-3));
         CHECK_THAT(features_volume, Catch::Matchers::WithinAbs(layer["volume"].get<double>(), 1e-2));
     }
     // Both filaments print in the layers above the first, whatever the first layer does.
