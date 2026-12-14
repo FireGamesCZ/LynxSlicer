@@ -19,7 +19,7 @@ folder into the plug-in directory by hand (it must hold exactly one `.py`):
 
 ```sh
 D=~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/lynx_spools   # flatpak
-# non-flatpak Linux: ~/.config/OrcaSlicer/orca_plugins/lynx_spools
+# non-flatpak Linux: ~/.config/OrcaSlicer/orca_plugins/lynx_spools (stock OrcaSlicer; LynxSlicer installs it itself)
 mkdir -p "$D"
 cp lynx/plugin/lynx_spools.py "$D"/
 cp -r lynx/core/lynx_core "$D"/        # run again after changing lynx_core

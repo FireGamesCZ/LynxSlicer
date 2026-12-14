@@ -3,6 +3,10 @@
 
 #define SLIC3R_APP_NAME "@SLIC3R_APP_NAME@"
 #define SLIC3R_APP_KEY "@SLIC3R_APP_KEY@"
+// Lynx: the gettext catalog keeps upstream's name (OrcaSlicer.mo), so upstream's translations load as they are.
+#define SLIC3R_TRANSLATION_DOMAIN "OrcaSlicer"
+// Lynx: the data folder name of upstream OrcaSlicer, copied on the first start (GUI_App::init_app_config).
+#define SLIC3R_LEGACY_APP_KEY "OrcaSlicer"
 #define SLIC3R_VERSION "@SLIC3R_VERSION@"
 #define SoftFever_VERSION "@SoftFever_VERSION@"
 #define SLIC3R_BUILD_ID "@SLIC3R_BUILD_ID@"

@@ -43,6 +43,9 @@ import urllib.error
 import urllib.request
 
 DEFAULT_PORT = 13619
+# Lynx: SLIC3R_APP_KEY in version.inc; it names the default datadir and the app config file in it.
+APP_KEY = "LynxSlicer"
+CONF_NAME = APP_KEY + ".conf"
 SESSION_FILE = os.environ.get("ORCA_MCP_SESSION", os.path.expanduser("~/.cache/orca-mcp/session.json"))
 PROTOCOL = "2025-11-25"
 
@@ -102,7 +105,7 @@ def default_datadir(exe=None):
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "OrcaSlicer")
+    return os.path.join(base, APP_KEY)
 
 
 class OrcaMcp:
@@ -349,7 +352,7 @@ def seed_datadir(datadir, printer):
     opens WINDOW_SIZE at the top left of the work area: the app trims a saved window to the work area, so one
     placed over the macOS menu bar would open that much shorter."""
     os.makedirs(datadir, exist_ok=True)
-    conf = os.path.join(datadir, "OrcaSlicer.conf")
+    conf = os.path.join(datadir, CONF_NAME)
     if os.path.exists(conf):
         return False
     x, y = work_area_origin()

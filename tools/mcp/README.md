@@ -17,7 +17,7 @@ Python. It uses only the standard library. `docs/HLSD/mcp-server.md` covers the 
 | `stop` | Stop the app and its private display, and remove the session |
 
 `launch` creates a fresh temporary datadir unless you pass `--datadir`. It seeds the datadir with
-an `OrcaSlicer.conf` that has a finished setup wizard and one printer and filament (by default the
+an `LynxSlicer.conf` that has a finished setup wizard and one printer and filament (by default the
 Custom vendor's Generic Klipper Printer 0.4 nozzle with Generic PLA, so a first start copies no other vendor's
 profiles; `--vendor V --printer "<model>@<nozzle>"` seeds another, its preset named as the vendor's profiles name
 it, with `--filament` or the model's first default filament), with update checks and daily tips turned off, and with the Orca Cloud login kept
@@ -29,7 +29,7 @@ screen, and the tests' views and screenshots all have one size; the tests that s
 the same 1600×900. `--cad` starts the app with
 `--cad`, which turns the Design (CAD) tab on for that run, and with it its commands, and
 `--unrestricted-scripts` starts it with `--unrestricted-scripts`, which lets Python scripts
-(`script_run`) run unrestricted for that run. Neither writes the datadir's `OrcaSlicer.conf`, and a later
+(`script_run`) run unrestricted for that run. Neither writes the datadir's `LynxSlicer.conf`, and a later
 launch without them has the settings the datadir holds. The token comes from
 `ORCA_MCP_TOKEN` or is generated, and it reaches the app through the environment, not the command
 line. On Linux, `launch` also sets `SSL_CERT_FILE`, so a fresh datadir doesn't prompt for a CA
@@ -116,7 +116,7 @@ orca.call_command("construct_helix", radius=10, pitch=3, height=30)
 `from_datadir()` reads the port and token from `<datadir>/mcp/server.json`, which the server writes
 when it starts. Without a datadir it takes `default_datadir()`: `%APPDATA%\OrcaSlicer` on Windows,
 `~/Library/Application Support/OrcaSlicer` on macOS, `$XDG_CONFIG_HOME/OrcaSlicer` (or
-`~/.config/OrcaSlicer`) on Linux. A portable install keeps its datadir in `data_dir` beside the
+`~/.config/LynxSlicer`) on Linux. A portable install keeps its datadir in `data_dir` beside the
 binary (beside the `.app` on macOS) and is found only when that datadir is given, or the binary as
 `from_datadir(exe=...)`; a symlink to the binary is resolved on Linux, as the app resolves its own,
 and taken as it is on Windows, as the app takes it. On macOS it is taken as it is, as the stdio

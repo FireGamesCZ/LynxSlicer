@@ -891,6 +891,8 @@ std::vector<std::string> PluginAuditManager::default_denied_filenames()
         GCODEVIEWER_APP_KEY ".conf",
         SLIC3R_APP_KEY ".ini",
         GCODEVIEWER_APP_KEY ".ini",
+        // Lynx: upstream's config, which stays in its own data folder after the first start copies it.
+        SLIC3R_LEGACY_APP_KEY ".conf",
         secret_constants::USER_SECRET_FILENAME,
         ".install_state.json",
     };

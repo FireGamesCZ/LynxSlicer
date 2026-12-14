@@ -1254,7 +1254,7 @@ NativeCommand design_command(std::string key, std::string title, json schema,
                 // What the person reads, in the UI's language where the text is a msgid (an entry's refusal). Looked
                 // up in the application's catalogue only, as the right-click menu's items are (show_offer_menu()), so
                 // that a wxWidgets entry cannot answer for it.
-                throw ToolFailure(into_u8(wxGetTranslation(wxString::FromUTF8(refused.what()), SLIC3R_APP_KEY)), refused.details);
+                throw ToolFailure(into_u8(wxGetTranslation(wxString::FromUTF8(refused.what()), SLIC3R_TRANSLATION_DOMAIN)), refused.details);
             }
         }
         // `generation` guards ids within this session only: a replay rebuilds the same ids by replaying

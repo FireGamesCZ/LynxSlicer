@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <ios>
+#include <libslic3r_version.h>
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/PluginsDialog.hpp>
 #include <slic3r/plugin/PluginLoader.hpp>
@@ -634,7 +635,7 @@ TEST_CASE("a plugin that declares the tools is asked for them in its one permiss
     INFO(load.error);
     REQUIRE(load.prompts.size() == 1);
     CHECK_THAT(load.prompts[0], Catch::Matchers::ContainsSubstring("/declared/read"));
-    CHECK_THAT(load.prompts[0], Catch::Matchers::ContainsSubstring("OrcaSlicer's tools"));
+    CHECK_THAT(load.prompts[0], Catch::Matchers::ContainsSubstring(SLIC3R_APP_NAME "'s tools"));
     CHECK_THAT(load.prompts[0], Catch::Matchers::ContainsSubstring("permission requests included"));
     CHECK(load.loaded == answer);
     PluginInstallState stored;
