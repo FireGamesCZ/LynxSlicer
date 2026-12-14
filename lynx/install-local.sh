@@ -28,4 +28,11 @@ MimeType=model/stl;model/3mf;application/vnd.ms-3mfdocument;application/prs.wave
 StartupWMClass=orca-slicer
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+# Refresh the icon caches, or menus keep a stale one (written by any other app) that lacks lynxslicer.
+# The user's hicolor folder has no index.theme, hence --ignore-theme-index.
+gtk-update-icon-cache -f -t --ignore-theme-index "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+if command -v kbuildsycoca6 >/dev/null; then
+    rm -f "$HOME/.cache/icon-cache.kcache"
+    kbuildsycoca6 >/dev/null 2>&1 || true
+fi
 echo "Installed $(git -C "$repo" rev-parse --short HEAD) to $dest"
