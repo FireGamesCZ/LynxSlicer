@@ -26,6 +26,43 @@ class Base(unittest.TestCase):
         self.assertIn(fragment, r["error"])
 
 
+class TestRemovePrinter(Base):
+    def setUp(self):
+        super().setUp()
+        self.f = self.ok("add_filament", material="PLA")["id"]
+        self.p = self.ok("add_printer", name="P1P", driver="bambu", serial="SN1")["id"]
+        self.s = self.ok("add_spool", filament_id=self.f, initial_g=1000, printer_id=self.p, slot="ext")["id"]
+
+    def test_remove_hides_printer_unloads_spools_keeps_history(self):
+        inv.finish_job(self.c, inv.start_job(self.c, self.p, "cube", {"slots": {}}), "finished")
+        self.ok("remove_printer", printer_id=self.p)
+        self.assertEqual(self.ok("list_printers"), [])
+        row = inv.get_printer(self.c, self.p)
+        self.assertEqual((row["archived"], row["serial"]), (1, None))
+        spool, = self.ok("list_spools")
+        self.assertEqual((spool["printer_id"], spool["slot"], spool["archived"], spool["location"]),
+                         (None, None, False, "Not loaded"))
+        self.assertEqual(self.ok("list_jobs")[0]["printer"], "P1P")
+        self.assertNotEqual(self.ok("add_printer", name="P1S", driver="bambu", serial="SN1")["id"], self.p)
+
+    def test_refused_cases(self):
+        j = inv.start_job(self.c, self.p, "cube", {"slots": {}})
+        self.err("remove_printer", "A print is running on P1P; remove it after the print ends.", printer_id=self.p)
+        self.assertEqual(len(self.ok("list_printers")), 1)
+        inv.finish_job(self.c, j, "failed")
+        self.err("remove_printer", "does not exist", printer_id=999)
+        self.ok("remove_printer", printer_id=self.p)
+        self.err("remove_printer", "does not exist", printer_id=self.p)
+
+    def test_archived_printer_is_unknown_everywhere(self):
+        self.ok("remove_printer", printer_id=self.p)
+        self.err("add_spool", "does not exist", filament_id=self.f, initial_g=10, printer_id=self.p, slot="ext")
+        self.err("assign_spool", "does not exist", spool_id=self.s, printer_id=self.p, slot="ext")
+        self.err("update_printer", "does not exist", printer_id=self.p, name="x")
+        self.err("printer_slots", "does not exist", printer_id=self.p)
+        self.err("check_plan", "does not exist", printer_id=self.p, plan={"slots": {}})
+
+
 class TestFlow(Base):
     def test_full_flow(self):
         f = self.ok("add_filament", vendor="Prusament", material="PLA", name="Galaxy <b>Black</b>",

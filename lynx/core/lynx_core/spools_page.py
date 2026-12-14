@@ -67,13 +67,14 @@ PAGE = r"""<!doctype html>
 <p id="noevents" class="empty-note">No prints tracked yet.</p>
 <table id="jobs" aria-label="Recent prints"><thead><tr><th>Print</th><th>Printer</th><th>State</th><th>Started</th><th>Ended</th></tr></thead><tbody></tbody></table>
 </details>
+<details id="printers"><summary>Printers</summary><ul id="printerlist" aria-label="Printers"></ul></details>
 <ul id="spools" aria-label="Spools"></ul>
 <p id="none" class="empty-note" hidden>No spools yet. Add a filament, then a spool.</p>
 </main>
 <script>
 (function () {
   "use strict";
-  var S = { filaments: [], printers: [], spools: [], jobs: [], events: [], open: null, usage: [], focus: null };
+  var S = { filaments: [], printers: [], spools: [], jobs: [], events: [], open: null, usage: [], focus: null, removing: null };
   var evSeq = 0;
   var pending = {}, nextId = 1;
 
@@ -236,6 +237,7 @@ PAGE = r"""<!doctype html>
     sel.appendChild(option("", "Not loaded"));
     S.printers.forEach(function (p) { sel.appendChild(option(p.id, p.name)); });
     sel.value = v;
+    if (sel.selectedIndex < 0) sel.selectedIndex = 0;  // the chosen printer was removed: back to "Not loaded"
   }
   function printerSelect() { var sel = el("select"); fillPrinters(sel); return sel; }
   // Slot choices come from the printer (printer_slots), named as on its screen; the hint says where the slot is.
@@ -369,6 +371,7 @@ PAGE = r"""<!doctype html>
     S.printers.forEach(function (p) { F.eP.appendChild(option(p.id, p.name)); });
     F.eP.value = ev;
     if (F.eP.selectedIndex < 0 && S.printers.length) { F.eP.selectedIndex = 0; F.eP.dispatchEvent(new Event("change")); }
+    if (!S.printers.length) F.eSer.value = "";
     F.spoolForm.hidden = S.filaments.length === 0;
     F.spoolNote.hidden = S.filaments.length > 0;
   }
@@ -395,6 +398,7 @@ PAGE = r"""<!doctype html>
       var pr = printerSelect();
       if (o.pr === undefined) { o.pr = s.printer_id == null ? "" : String(s.printer_id); o.slot = s.slot || ""; }
       pr.value = o.pr;
+      if (pr.selectedIndex < 0) { pr.selectedIndex = 0; o.pr = ""; o.slot = ""; }  // that printer was removed
       var slot = slotPicker(pr, o.slot);
       pr.addEventListener("change", function () { o.pr = pr.value; o.slot = ""; clearAsk(mb, o); });
       slot.sel.addEventListener("change", function () { o.slot = slot.sel.value; clearAsk(mb, o); });
@@ -431,9 +435,29 @@ PAGE = r"""<!doctype html>
     send(btn, op, args, function () { S.focus = { key: key(S.open.id, "history") }; refresh(); });
   }
 
+  // The printers list: Remove asks inline, like a spool's Archive.
+  function renderPrinters() {
+    var list = document.getElementById("printerlist");
+    list.textContent = "";
+    document.getElementById("printers").hidden = S.printers.length === 0;
+    S.printers.forEach(function (p) {
+      var row = el("li", { className: "spool" }, el("div", { className: "head" },
+        el("div", { className: "grow" }, el("div", { className: "title" }, p.name), el("div", { className: "sub" }, p.serial || "no serial")),
+        el("button", { type: "button", "aria-expanded": String(S.removing === p.id),
+          onclick: function () { S.removing = S.removing === p.id ? null : p.id; renderPrinters(); } }, "Remove")));
+      if (S.removing === p.id)
+        row.appendChild(el("div", { className: "panel" }, "Remove " + p.name + "? Its spools become not loaded; its print history is kept. ",
+          el("button", { type: "button", className: "primary", onclick: function (e) {
+            send(e.currentTarget, "remove_printer", { printer_id: p.id }, function () { S.removing = null; refresh(); });
+          } }, "Remove")));
+      list.appendChild(row);
+    });
+  }
+
   function render() {
     updateForms();
     renderActivity();
+    renderPrinters();
     var list = document.getElementById("spools");
     list.textContent = "";
     document.getElementById("none").hidden = S.spools.length > 0;

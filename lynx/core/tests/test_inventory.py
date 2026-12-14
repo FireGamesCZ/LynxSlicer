@@ -172,3 +172,23 @@ class TestJobs(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPrinterArchivedMigration(unittest.TestCase):
+    def test_old_database_gets_the_column(self):
+        import os
+        import sqlite3
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "old.db")
+            old = sqlite3.connect(path)
+            old.execute("CREATE TABLE printer(id INTEGER PRIMARY KEY, name TEXT NOT NULL, driver TEXT NOT NULL"
+                        " CHECK(driver IN ('bambu','prusalink')), host TEXT, serial TEXT, model TEXT)")
+            old.execute("INSERT INTO printer(name, driver) VALUES ('Old', 'bambu')")
+            old.commit()
+            old.close()
+            for _ in range(2):  # a second connect must not fail on the existing column
+                c = inv.connect(path)
+                self.assertEqual([r["name"] for r in inv.list_printers(c)], ["Old"])
+                self.assertEqual(inv.get_printer(c, 1)["archived"], 0)
+                c.close()

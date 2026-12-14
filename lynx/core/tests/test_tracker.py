@@ -212,6 +212,14 @@ class TestTracker(unittest.TestCase):
         plan = inv.json.loads(self.conn.execute("SELECT plan_json FROM job").fetchone()[0])
         self.assertEqual(plan["slot_mapping"], {"1": "ams0-1", "2": "ams0-0"})
 
+    def test_removed_printer_is_not_tracked_or_picked(self):
+        from lynx_core import ui_api
+        ui_api.remove_printer(self.conn, self.pid)
+        self.assertIsNone(self.t.sliced(STATS))  # no live printer: nothing to check against
+        inv.add_printer(self.conn, name="P2", driver="bambu", serial="SN1")  # the serial can be reused
+        self.assertEqual(self.t.sliced(STATS)["printer_id"], self.pid + 1)
+        self.assertEqual(self.t.state_changed("SN1", status(), "RUNNING")[0]["printer_id"], self.pid + 1)
+
     def test_sliced_returns_check_for_single_printer(self):
         r = self.t.sliced(STATS, device_status=lambda sn: status(trays=[{"slot": "ext", "exists": True}]))
         self.assertEqual(r["slots"][0]["slot"], "ext")

@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS filament(
   bed_temp REAL, drying_temp REAL, drying_hours REAL, price_per_kg REAL, spool_tare_g REAL, notes TEXT);
 CREATE TABLE IF NOT EXISTS printer(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, driver TEXT NOT NULL CHECK(driver IN ('bambu','prusalink')),
-  host TEXT, serial TEXT, model TEXT);
+  host TEXT, serial TEXT, model TEXT, archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS calibration(
   id INTEGER PRIMARY KEY, filament_id INTEGER NOT NULL REFERENCES filament(id),
   printer_id INTEGER NOT NULL REFERENCES printer(id), nozzle_mm REAL NOT NULL, key TEXT NOT NULL,
@@ -41,6 +41,8 @@ def connect(path):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    if "archived" not in {r["name"] for r in conn.execute("PRAGMA table_info(printer)")}:
+        conn.execute("ALTER TABLE printer ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")  # a database from before printers could be removed
     return conn
 
 
@@ -85,7 +87,7 @@ def get_printer(conn, id_):
 
 
 def list_printers(conn):
-    return conn.execute("SELECT * FROM printer ORDER BY id").fetchall()
+    return conn.execute("SELECT * FROM printer WHERE archived = 0 ORDER BY id").fetchall()
 
 
 def add_spool(conn, **fields):

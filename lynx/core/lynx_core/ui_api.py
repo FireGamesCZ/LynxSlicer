@@ -105,6 +105,13 @@ def _need(conn, getter, id_, what):
     return row
 
 
+def _live_printer(conn, id_):
+    row = _need(conn, inv.get_printer, id_, "printer")
+    if row["archived"]:
+        raise Bad(f"printer {id_} does not exist")  # a removed printer is gone as far as the page is concerned
+    return row
+
+
 def _live_spool(conn, id_):
     row = _need(conn, inv.get_spool, id_, "spool")
     if row["archived"]:
@@ -145,7 +152,7 @@ def add_printer(conn, name, driver, host=None, serial=None, model=None):
 
 
 def update_printer(conn, printer_id, name=None, serial=None, host=None, model=None):
-    _need(conn, inv.get_printer, printer_id, "printer")
+    _live_printer(conn, printer_id)
     if name is not None and not name:
         raise Bad("name is required")
     if serial and conn.execute("SELECT 1 FROM printer WHERE serial = ? AND id != ?", (serial, printer_id)).fetchone():
@@ -157,6 +164,16 @@ def update_printer(conn, printer_id, name=None, serial=None, host=None, model=No
     with conn:
         conn.execute(f"UPDATE printer SET {', '.join(f'{k} = ?' for k in given)} WHERE id = ?",
                      [*given.values(), printer_id])
+    return {"id": printer_id}
+
+
+def remove_printer(conn, printer_id):
+    p = _live_printer(conn, printer_id)
+    if conn.execute("SELECT 1 FROM job WHERE printer_id = ? AND state = 'running'", (printer_id,)).fetchone():
+        raise Bad(f"A print is running on {p['name']}; remove it after the print ends.")
+    with conn:  # hidden, not deleted: jobs and calibrations keep referring to it
+        conn.execute("UPDATE printer SET archived = 1, serial = NULL WHERE id = ?", (printer_id,))
+        conn.execute("UPDATE spool SET printer_id = NULL, slot = NULL WHERE printer_id = ?", (printer_id,))
     return {"id": printer_id}
 
 
@@ -190,7 +207,7 @@ def _check_location(conn, printer_id, slot):
     if (printer_id is None) != (not slot):
         raise Bad("give both a printer and a slot, or neither")
     if printer_id is not None:
-        _need(conn, inv.get_printer, printer_id, "printer")
+        _live_printer(conn, printer_id)
 
 
 def _check_free(conn, printer_id, slot, spool_id=None, replace=None):
@@ -269,7 +286,7 @@ def activity_push(events):
 
 def check_plan(conn, printer_id, plan):
     """Per slot of a plan already keyed by printer slot name: the loaded spool and whether it is enough."""
-    _need(conn, inv.get_printer, printer_id, "printer")
+    _live_printer(conn, printer_id)
     short = {slot: left for slot, _, _, left in inv.check_enough(conn, printer_id, plan)}
     slots = []
     for slot, info in plan["slots"].items():
@@ -315,7 +332,7 @@ def _slot_hint(slot, tray):
 
 def printer_slots(conn, printer_id, device_status=None):
     """Slots to offer for a printer: what it reports when connected, else the external spool and one AMS."""
-    printer = _need(conn, inv.get_printer, printer_id, "printer")
+    printer = _live_printer(conn, printer_id)
     status = device_status(printer["serial"]) if device_status and printer["serial"] else None
     status = status if status and status.get("connected", True) else None  # offline: trays are only the external one
     trays = {t["slot"]: t for t in (status or {}).get("trays") or []}
@@ -341,6 +358,7 @@ OPS = {
                     ("name", "driver")),
     "update_printer": (update_printer, dict(printer_id=_id, name=_text, serial=_text, host=_text, model=_text),
                        ("printer_id",)),
+    "remove_printer": (remove_printer, dict(printer_id=_id), ("printer_id",)),
     "list_jobs": (list_jobs, {}, ()),
     "printer_slots": (printer_slots, dict(printer_id=_id), ("printer_id",)),
     "tracking_status": (tracking_status, {}, ()),
