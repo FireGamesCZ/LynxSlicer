@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-14.
 
 ## Where things stand
 
@@ -15,6 +15,7 @@ Last updated: 2026-12-13.
 | `lynx/core` inventory, preset export | done, reviewed | unit tests; exported preset sliced with the real CLI |
 | Bambu LAN listener (`bambu.py`) | done, reviewed | unit tests on synthetic fixtures only |
 | Spools plug-in: inventory tab | works in the app | by hand (user): tab shows, a filament was added |
+| Spools: no silent eviction (server asks, Replace names the spool), remove a printer (hidden, history kept) | done, reviewed in 8 rounds | unit tests; page JS only `node --check`ed, **not clicked through** |
 | Per-layer statistics split by filament (C++) | done | Catch2 tests, CLI check |
 | Slice plan + "enough filament?" check | done, reviewed | unit tests; not yet seen in the app |
 | Print tracking through the host (deduct on finish, estimate on fail) | works | real P1S prints: deducted on finish (2026-12-03); a print cancelled at about layer 65 of 350 (2026-12-04) was charged an estimate of 42 g of 180 g |
@@ -22,7 +23,7 @@ Last updated: 2026-12-13.
 | Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | works | real P1S + AMS print 2026-12-03, two filaments (`ams0-0`, `ams0-1`): plan had `slot_mapping`, each spool charged its own grams; job name from the printer matched the sent name |
 | Filaments as a top-level tab (layout prototype) | works | headless screenshot 2026-11-26: tab shows the preset and its pages; **test script steps 2-11 not run** |
-| Upstream sync | merged upstream `44305b1178` (109 commits) on 2026-12-13; before that `f11840579d` | deps (SLVS) + app rebuilt; Python 108, `fff_print` 942, `slic3rutils` 1902 pass |
+| Upstream sync | merged upstream `db8237ecc7` (15 commits) on 2026-12-14; before that `44305b1178` (109) | app rebuilt; Python 115, `fff_print` 959, `slic3rutils` 1911 pass |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
 
@@ -39,6 +40,9 @@ Last updated: 2026-12-13.
 | `67f297f267` | general calibration procedure (`calibration.md`) |
 | `d679c75d53`, `1476ecf80a` | Spools: no external-spool guess with an AMS; slot dropdown from what the printer reports, Bambu slot names |
 | `7860570b51` | merge of upstream main (153 commits; new header-only dep AsyncMqtt) |
+| `7576316295`, `7f7f96cabd` | merges of upstream main (109 and 15 commits) |
+| `2bbac1a305` … `35a4cc3299` | statistics: per-layer split scaled to the billed filament on cooling-tube printers |
+| `7d249585f1` … `f261505612` | Spools: offline printers, two filaments on one tray, slot picker rework, eviction guard, remove a printer |
 
 ## How to build, run, test
 
@@ -90,6 +94,11 @@ Last updated: 2026-12-13.
   mapping, so the tracker attaches no plan and asks for manual entry. On firmware
   without AMS-mapping support the dialog may leave a stale tray in `ams_mapping2`
   (`SelectMachine.cpp` ~1342); unconfirmed, not handled.
+- Spools never evicts a spool from a slot without asking: `add_spool`/`assign_spool` raise a
+  `Conflict` (reply `conflict: true`, `held_id`); the page resends with `replace = held_id` and the server evicts
+  only that spool. Removing a printer with a job stuck as running works the same way (`end_running`).
+  A removed printer is `archived` with its serial cleared; `inv.list_printers` hides it, `_live_printer`
+  refuses it, jobs keep its name.
 - Since upstream #18260 the processor bills only filament pushed past the nozzle on printers that park
   it in a cooling tube (non-Bambu single-extruder multi-material, Type 2 tower, ramming): the moves'
   E there is about 3x the plastic. `GCodeStatistics.cpp` scales each filament's layers to the bill.
@@ -154,7 +163,7 @@ Not done yet:
   still loads).
 - Layout beyond the prototype: Printers tab, Print Settings tab, right panel, removing
   `ParamsDialog`, merged Plater tab (estimate in PLAN.md section 3).
-- Calibration wizard, PrusaLink driver, edit/delete for filaments and printers in the page.
+- Calibration wizard, PrusaLink driver, edit/delete for filaments in the page (printers can be removed).
 - macOS packaging rule for the plug-in is written but untested.
 
 Idea, waiting for the owner's CMYW spools (Bambu PLA Basic bundle): colour mixing is already in
