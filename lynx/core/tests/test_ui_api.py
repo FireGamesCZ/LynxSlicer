@@ -49,7 +49,7 @@ class TestRemovePrinter(Base):
         j = inv.start_job(self.c, self.p, "cube", {"slots": {}})
         r = handle(self.c, {"id": 1, "op": "remove_printer", "args": {"printer_id": self.p}})
         self.assertEqual((r["ok"], r["conflict"], r["held_id"], r["arg"]), (False, True, j, "end_running"))
-        self.assertIn("recorded as running on P1P", r["error"])
+        self.assertIn("still printing on P1P", r["error"])
         self.assertEqual(len(self.ok("list_printers")), 1)
         inv.finish_job(self.c, j, "failed")
         self.err("remove_printer", "does not exist", printer_id=999)
