@@ -62,9 +62,9 @@ class TestRemap(unittest.TestCase):
             remap_plan(self.PLAN, {"2": "ams1"})
 
     def test_two_filaments_one_slot(self):
-        plan = {"slots": {"1": {"total_g": 1}, "2": {"total_g": 1}}}
-        with self.assertRaisesRegex(ValueError, "more than one"):
-            remap_plan(plan, {"1": "ext", "2": "ext"})
+        plan = {"slots": {"1": {"total_g": 1, "by_layer_g": [1]}, "2": {"total_g": 3, "by_layer_g": [1, 2, 3]}}}
+        self.assertEqual(remap_plan(plan, {"1": "ext", "2": "ext"})["slots"],
+                         {"ext": {"total_g": 4, "by_layer_g": [2, 3, 4]}})
 
     def test_default_mapping(self):
         one = {"slots": {"1": {"total_g": 2.0}}}

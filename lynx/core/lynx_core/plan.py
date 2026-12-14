@@ -34,17 +34,24 @@ def plan_from_statistics(stats):
     return {"slots": slots}
 
 
+def _merge(a, b):
+    """Two filaments on one slot draw from one spool: add their totals and cumulative per-layer grams."""
+    la, lb = a.get("by_layer_g", []), b.get("by_layer_g", [])
+    n = max(len(la), len(lb))
+    pad = lambda x: x + x[-1:] * (n - len(x)) if x else [0.0] * n  # cumulative: a finished filament stays at its total
+    return {**a, "total_g": a["total_g"] + b["total_g"], "by_layer_g": [x + y for x, y in zip(pad(la), pad(lb))]}
+
+
 def remap_plan(plan, mapping):
-    """Rename filament-id slot keys to printer slot names; an unmapped filament that is used is an error."""
+    """Rename filament-id slot keys to printer slot names; filaments on one slot are merged, an unmapped
+    filament that is used is an error."""
     slots = {}
     for key, info in plan["slots"].items():
         if key not in mapping:
             if info["total_g"] > 0:
                 raise ValueError(f"filament {key} is used but not assigned to a printer slot")
             continue
-        if mapping[key] in slots:
-            raise ValueError(f"more than one filament is assigned to slot {mapping[key]!r}")
-        slots[mapping[key]] = info
+        slots[mapping[key]] = _merge(slots[mapping[key]], info) if mapping[key] in slots else info
     return {**plan, "slots": slots}
 
 

@@ -37,8 +37,8 @@ def _same_name(a, b):
 def _slot_plan(plan, trays, mapping=None):
     if mapping:  # filament id -> slot name, from the print dialog
         names = [mapping.get(k) for k in plan["slots"]]
-        # A filament without a slot, or two on one slot, keeps its id: unassigned, the user is asked.
-        return planmod.remap_plan(plan, {k: n if n and names.count(n) == 1 else k for k, n in zip(plan["slots"], names)})
+        # A filament without a slot keeps its id: unassigned, the user is asked. Two on one slot are merged.
+        return planmod.remap_plan(plan, {k: n or k for k, n in zip(plan["slots"], names)})
     # shortcut: one filament and no AMS -> the external spool; with no mapping every other plate stays keyed by
     # filament id, so its slots come back unassigned and the user is asked.
     if len(plan["slots"]) == 1 and not any(t["slot"].startswith("ams") and t.get("exists", True) for t in trays):

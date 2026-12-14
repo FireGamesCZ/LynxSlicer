@@ -192,10 +192,13 @@ class TestTracker(unittest.TestCase):
         self.assertEqual([(d["spool_id"], d["grams"]) for d in ev["deducted"]], [(self.a1, 10.0)])
         self.assertEqual(ev["unassigned"], ["ams0-2"])
 
-    def test_filament_missing_from_mapping_or_sharing_a_slot_is_unassigned(self):
+    def test_filament_missing_from_mapping_is_unassigned_and_sharing_a_slot_merges(self):
         self.assertEqual(self.ams_print({"1": "ams0-1"})["unassigned"], ["2"])
         self.st("FINISH")
-        self.assertEqual(self.ams_print({"1": "ams0-1", "2": "ams0-1"}, trays=AMS)["unassigned"], ["1", "2"])
+        # two filaments on one slot are merged into it, so the slot's spool is assigned
+        self.assertEqual(self.ams_print({"1": "ams0-1", "2": "ams0-1"}, trays=AMS)["unassigned"], [])
+        ev, = self.st("FINISH", layer=5)
+        self.assertEqual([d["spool_id"] for d in ev["deducted"]], [self.a1])
 
     def test_mapping_absent_keeps_current_behaviour(self):
         self.assertEqual(self.ams_print(None)["unassigned"], ["1", "2"])
