@@ -142,6 +142,37 @@ def add_filament(conn, material, vendor=None, name=None, color_hex=None, diamete
     return {"id": inv.add_filament(conn, **fields)}
 
 
+FILAMENT_TEXT = ("material", "vendor", "name", "color_hex")
+
+
+def update_filament(conn, filament_id, **fields):
+    """Sets the fields given; a field given as None is cleared (see NULLABLE_OPS). Others stay as they are."""
+    _need(conn, inv.get_filament, filament_id, "filament")
+    if "material" in fields and not fields["material"]:
+        raise Bad("material is required, for example PLA")
+    if "diameter_mm" in fields and fields["diameter_mm"] is None:
+        raise Bad("diameter_mm is required")
+    fields = {k: (v or None) if k in FILAMENT_TEXT else v for k, v in fields.items()}
+    if not fields:
+        raise Bad("nothing to change")
+    with conn:
+        conn.execute(f"UPDATE filament SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                     [*fields.values(), filament_id])
+    return {"id": filament_id}
+
+
+def delete_filament(conn, filament_id):
+    _need(conn, inv.get_filament, filament_id, "filament")
+    n = conn.execute("SELECT COUNT(*) FROM spool WHERE filament_id = ?", (filament_id,)).fetchone()[0]
+    if n:
+        raise Bad(f"this filament has {n} spool{'' if n == 1 else 's'}, archived ones included, and their usage"
+                  " history needs it; it cannot be deleted")
+    with conn:  # its calibrations mean nothing without it
+        conn.execute("DELETE FROM calibration WHERE filament_id = ?", (filament_id,))
+        conn.execute("DELETE FROM filament WHERE id = ?", (filament_id,))
+    return {"id": filament_id}
+
+
 def list_printers(conn):
     return [_row(r) for r in inv.list_printers(conn)]
 
@@ -157,7 +188,7 @@ def update_printer(conn, printer_id, name=None, serial=None, host=None, model=No
     _live_printer(conn, printer_id)
     if name is not None and not name:
         raise Bad("name is required")
-    if serial and conn.execute("SELECT 1 FROM printer WHERE serial = ? AND id != ?", (serial, printer_id)).fetchone():
+    if serial and conn.execute("SELECT 1 FROM printer WHERE serial = ? AND id != ? AND archived = 0", (serial, printer_id)).fetchone():
         raise Bad(f"another printer already has serial {serial}")
     # an empty text clears the field; None (not given) leaves it alone
     given = {k: v or None for k, v in dict(name=name, serial=serial, host=host, model=model).items() if v is not None}
@@ -180,9 +211,14 @@ def remove_printer(conn, printer_id, end_running=None):
                        "Remove anyway")
     for j in running:  # the end was never reported (app closed, printer gone): end it as the tracker does a lost job
         inv.finish_job(conn, j["id"], "failed")
-    with conn:  # hidden, not deleted: jobs and calibrations keep referring to it
-        conn.execute("UPDATE printer SET archived = 1, serial = NULL WHERE id = ?", (printer_id,))
+    history = any(conn.execute(f"SELECT 1 FROM {t} WHERE printer_id = ?", (printer_id,)).fetchone()
+                  for t in ("job", "calibration"))
+    with conn:
         conn.execute("UPDATE spool SET printer_id = NULL, slot = NULL WHERE printer_id = ?", (printer_id,))
+        if history:  # hidden, not deleted: jobs and calibrations keep referring to it
+            conn.execute("UPDATE printer SET archived = 1, serial = NULL WHERE id = ?", (printer_id,))
+        else:
+            conn.execute("DELETE FROM printer WHERE id = ?", (printer_id,))
     return {"id": printer_id}
 
 
@@ -362,6 +398,10 @@ OPS = {
     "add_filament": (add_filament, dict(material=_text, vendor=_text, name=_text, color_hex=_color,
                                          diameter_mm=_pos, spool_tare_g=_nonneg, density_g_cm3=_pos,
                                          price_per_kg=_nonneg), ("material",)),
+    "update_filament": (update_filament, dict(filament_id=_id, material=_text, vendor=_text, name=_text,
+                                               color_hex=_color, diameter_mm=_pos, spool_tare_g=_nonneg,
+                                               density_g_cm3=_pos, price_per_kg=_nonneg), ("filament_id",)),
+    "delete_filament": (delete_filament, dict(filament_id=_id), ("filament_id",)),
     "list_printers": (list_printers, {}, ()),
     "add_printer": (add_printer, dict(name=_text, driver=_driver, host=_text, serial=_text, model=_text),
                     ("name", "driver")),
@@ -382,6 +422,8 @@ OPS = {
     "archive_spool": (archive_spool, dict(spool_id=_id), ("spool_id",)),
     "check_plan": (check_plan, dict(printer_id=_id, plan=_plan), ("printer_id", "plan")),
 }
+# Edit ops: a null argument clears that field instead of meaning "not given"; an absent one is left alone.
+NULLABLE_OPS = {"update_filament"}
 
 
 def _dispatch(conn, message, device_status=None):
@@ -401,8 +443,10 @@ def _dispatch(conn, message, device_status=None):
     missing = [a for a in required if args.get(a) is None]
     if missing:
         raise Bad(f"missing argument(s): {', '.join(missing)}")
-    # None means "not given" so the page can send empty optional fields as null
-    clean = {k: validators[k](k, v) for k, v in args.items() if v is not None}
+    # None means "not given" so the page can send empty optional fields as null (except in NULLABLE_OPS)
+    keep_none = op in NULLABLE_OPS
+    clean = {k: validators[k](k, v) if v is not None else None for k, v in args.items()
+             if v is not None or keep_none}
     if func is printer_slots:
         clean["device_status"] = device_status
     return func(conn, **clean)

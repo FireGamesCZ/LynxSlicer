@@ -53,7 +53,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from checks import until  # noqa: E402
-from orca_mcp import DEFAULT_PRINTER, McpError, OrcaMcp, app_env, find_binary, seed_datadir, write_conf  # noqa: E402
+from orca_mcp import CONF_NAME, DEFAULT_PRINTER, McpError, OrcaMcp, app_env, find_binary, seed_datadir, write_conf  # noqa: E402
 
 PORT = 13694
 # The checks whose run must outlive its reply budget cap it, so the reply comes in 4 s rather than 45 s.
@@ -154,7 +154,7 @@ def seed(datadir):
     """orca_mcp.py launch's fresh data folder, with preset sync off and the update check sent to the loopback's discard
     port, where nothing answers."""
     seed_datadir(datadir, DEFAULT_PRINTER)
-    conf = os.path.join(datadir, "OrcaSlicer.conf")
+    conf = os.path.join(datadir, CONF_NAME)
     with open(conf, encoding="utf-8") as f:
         data = json.load(f)
     data["app"].update({"sync_user_preset": False, "version_check_url": "http://127.0.0.1:9/"})

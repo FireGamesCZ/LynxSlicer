@@ -603,6 +603,40 @@ private:
     wxFont m_font_action  = Label::Body_16;
 };
 
+// Lynx: on the first start, copy upstream OrcaSlicer's data folder (the sibling folder named
+// SLIC3R_LEGACY_APP_KEY) so presets, logins, printers and plug-ins carry over. A copy, not a move:
+// OrcaSlicer keeps working. The app config file is named after the app key, so it is renamed.
+// Logs, caches and lock files stay behind.
+static void migrate_orca_datadir(const boost::filesystem::path &data_dir_path)
+{
+    namespace fs = boost::filesystem;
+    boost::system::error_code ec;
+    const fs::path legacy = data_dir_path.parent_path() / SLIC3R_LEGACY_APP_KEY;
+    if (fs::exists(data_dir_path, ec) || !fs::is_directory(legacy, ec) || legacy == data_dir_path)
+        return;
+    std::cerr << "Copying the OrcaSlicer data dir " << legacy << " to " << data_dir_path << std::endl;
+    const std::string old_prefix = SLIC3R_LEGACY_APP_KEY ".", new_prefix = SLIC3R_APP_KEY ".";
+    try {
+        fs::create_directories(data_dir_path);
+        for (const fs::directory_entry &entry : fs::directory_iterator(legacy)) {
+            std::string name = entry.path().filename().string();
+            if (name == "log" || name == "cache" || boost::ends_with(name, ".lock"))
+                continue;
+            if (fs::is_directory(entry.path()))
+                copy_directory_recursively(entry.path(), data_dir_path / name);
+            else {
+                if (boost::starts_with(name, old_prefix))
+                    name = new_prefix + name.substr(old_prefix.size());
+                fs::copy_file(entry.path(), data_dir_path / name);
+            }
+        }
+    } catch (const std::exception &ex) {
+        // A half-copied folder would look like a finished migration on the next start: start empty instead.
+        std::cerr << "Failed to copy the OrcaSlicer data dir: " << ex.what() << std::endl;
+        fs::remove_all(data_dir_path, ec);
+    }
+}
+
 #ifdef __linux__
 static void migrate_flatpak_legacy_datadir(const boost::filesystem::path &data_dir_path)
 {
@@ -2767,6 +2801,7 @@ void GUI_App::init_app_config()
         // The same lookup the start-up code performs before GUI_App exists, so both read one file.
         const boost::filesystem::path data_dir_path(default_data_dir());
         migrate_flatpak_legacy_datadir(data_dir_path);
+        migrate_orca_datadir(data_dir_path);
         set_data_dir(data_dir_path.string());
         if (!boost::filesystem::exists(data_dir_path))
             boost::filesystem::create_directory(data_dir_path);
@@ -2790,6 +2825,7 @@ void GUI_App::init_app_config()
             std::string data_dir = wxStandardPaths::Get().GetUserDataDir().ToUTF8().data();
             //BBS create folder if not exists
             boost::filesystem::path data_dir_path(data_dir);
+            migrate_orca_datadir(data_dir_path);
             set_data_dir(data_dir);
             if (!boost::filesystem::exists(data_dir_path)){
                 boost::filesystem::create_directory(data_dir_path);
@@ -3452,7 +3488,7 @@ bool GUI_App::on_init_inner()
             RichMessageDialog
                 dlg(nullptr,
                     wxString::Format(_L("%s\nDo you want to continue?"), msg),
-                    "OrcaSlicer", wxICON_QUESTION | wxYES_NO);
+                    SLIC3R_APP_NAME, wxICON_QUESTION | wxYES_NO);
             dlg.ShowCheckBox(_L("Remember my choice"));
             if (dlg.ShowModal() != wxID_YES) return false;
 
@@ -8857,7 +8893,7 @@ bool GUI_App::load_language(wxString language, bool initial)
                     // There seems to be a support for that on Windows and OSX, while on Linuxes the code just returns wxLocale::GetSystemLanguage().
                     // The last parameter gets added to the list of detected dictionaries. This is a workaround
                     // for not having the English dictionary. Let's hope wxWidgets of various versions process this call the same way.
-                    wxString best_language = wxTranslations::Get()->GetBestTranslation(SLIC3R_APP_KEY, wxLANGUAGE_ENGLISH);
+                    wxString best_language = wxTranslations::Get()->GetBestTranslation(SLIC3R_TRANSLATION_DOMAIN, wxLANGUAGE_ENGLISH);
                     if (!best_language.IsEmpty()) {
                         m_language_info_best = wxLocale::FindLanguageInfo(best_language);
                         BOOST_LOG_TRIVIAL(info) << boost::format("Best translation language detected (may be different from user locales): %1%") %
@@ -9040,7 +9076,7 @@ bool GUI_App::load_language(wxString language, bool initial)
     // to load possibly different dictionary, for example, load Czech dictionary for Slovak language.
     wxTranslations::Get()->SetLanguage(language_dict);
     wxTranslations::Get()->AddStdCatalog();
-    m_wxLocale->AddCatalog(SLIC3R_APP_KEY);
+    m_wxLocale->AddCatalog(SLIC3R_TRANSLATION_DOMAIN);
     m_active_language_code = requested_language_code;
     m_imgui->set_language(into_u8(requested_language_code));
 
@@ -10595,7 +10631,7 @@ void GUI_App::associate_files(std::wstring extend)
 
     std::wstring prog_path = L"\"" + std::wstring(app_path) + L"\"";
     std::wstring prog_id = L" Orca.Slicer.1";
-    std::wstring prog_desc = L"OrcaSlicer";
+    std::wstring prog_desc = wxString(SLIC3R_APP_NAME).ToStdWstring();
     std::wstring prog_command = prog_path + L" \"%1\"";
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;
@@ -10622,7 +10658,7 @@ void GUI_App::disassociate_files(std::wstring extend)
 
     std::wstring prog_path = L"\"" + std::wstring(app_path) + L"\"";
     std::wstring prog_id = L" Orca.Slicer.1";
-    std::wstring prog_desc = L"OrcaSlicer";
+    std::wstring prog_desc = wxString(SLIC3R_APP_NAME).ToStdWstring();
     std::wstring prog_command = prog_path + L" \"%1\"";
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;

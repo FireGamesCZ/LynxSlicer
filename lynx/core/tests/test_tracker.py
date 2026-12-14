@@ -214,6 +214,7 @@ class TestTracker(unittest.TestCase):
 
     def test_removed_printer_is_not_tracked_or_picked(self):
         from lynx_core import ui_api
+        inv.finish_job(self.conn, inv.start_job(self.conn, self.pid, "old", {"slots": {}}), "finished")  # history: archived, not deleted
         ui_api.remove_printer(self.conn, self.pid)
         self.assertIsNone(self.t.sliced(STATS))  # no live printer: nothing to check against
         inv.add_printer(self.conn, name="P2", driver="bambu", serial="SN1")  # the serial can be reused

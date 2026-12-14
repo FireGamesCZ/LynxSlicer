@@ -231,7 +231,7 @@ def launched(datadir, binary, token, launch_args=(), env=None):
 
 def read_conf(datadir):
     """OrcaSlicer.conf's JSON, without the checksum line after it."""
-    with open(os.path.join(datadir, "OrcaSlicer.conf"), encoding="utf-8") as f:
+    with open(os.path.join(datadir, orca_mcp.CONF_NAME), encoding="utf-8") as f:
         text = f.read()
     return json.loads(text[: text.rfind("}") + 1])
 

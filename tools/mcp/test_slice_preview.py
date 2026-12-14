@@ -1272,7 +1272,7 @@ class SlicePreviewTest:
     def conf(self, key, expected):
         """The app section's value of `key` in the configuration file, read until it is `expected`, since the app writes
         the file at an idle moment; when 30 s pass first, the value read last, which the caller's check then shows."""
-        path = os.path.join(self.session["datadir"], "OrcaSlicer.conf")
+        path = os.path.join(self.session["datadir"], orca_mcp.CONF_NAME)
         seen = {}
 
         def holds():

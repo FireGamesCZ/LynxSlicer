@@ -22,7 +22,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from checks import Checks, launched, read_conf, until  # noqa: E402
-from orca_mcp import McpError  # noqa: E402
+from orca_mcp import CONF_NAME, McpError  # noqa: E402
 
 TOKEN = "sidebar-floating-test-token"
 # A native Wayland app drops the saved floating state, so on Linux both runs start as X11 clients.
@@ -56,7 +56,7 @@ def float_sidebar(datadir):
     entries = layout.split("|")
     found = any(entry.startswith("name=sidebar;") for entry in entries)
     config["app"]["window_layout"] = "|".join(floating(e) if e.startswith("name=sidebar;") else e for e in entries)
-    with open(os.path.join(datadir, "OrcaSlicer.conf"), "w", encoding="utf-8") as f:
+    with open(os.path.join(datadir, CONF_NAME), "w", encoding="utf-8") as f:
         json.dump(config, f, indent=4)
     return found
 

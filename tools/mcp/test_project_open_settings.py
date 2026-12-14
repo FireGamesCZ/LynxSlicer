@@ -17,7 +17,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from checks import GENERIC_PLA, KLIPPER, KLIPPER_STD, Checks, free_port, harness, presets  # noqa: E402
-from orca_mcp import DEFAULT_PRINTER, OrcaMcp, app_env, seed_datadir, write_conf  # noqa: E402
+from orca_mcp import CONF_NAME, DEFAULT_PRINTER, OrcaMcp, app_env, seed_datadir, write_conf  # noqa: E402
 
 CUBE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests", "data", "20mm_cube.obj")
 TOKEN = "project-open-settings-test-token"
@@ -44,7 +44,7 @@ def main():
     try:
         # The preference a person sets under Preferences > Load behavior: a project's geometry only.
         seed_datadir(datadir, DEFAULT_PRINTER)
-        conf = os.path.join(datadir, "OrcaSlicer.conf")
+        conf = os.path.join(datadir, CONF_NAME)
         with open(conf, encoding="utf-8") as f:
             seeded = json.load(f)
         seeded["app"]["project_load_behaviour"] = "load_geometry_only"

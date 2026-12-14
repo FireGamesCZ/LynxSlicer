@@ -16,6 +16,7 @@ Last updated: 2026-12-14.
 | Bambu LAN listener (`bambu.py`) | done, reviewed | unit tests on synthetic fixtures only |
 | Spools plug-in: inventory tab | works in the app | by hand (user): tab shows, a filament was added |
 | Spools: no silent eviction (server asks, Replace names the spool), remove a printer (hidden, history kept) | done, reviewed in 8 rounds | unit tests; page JS only `node --check`ed, **not clicked through** |
+| Spools page: edit and delete filaments, edit and remove printers (one Printers list; no history = deleted, history = hidden) | done | unit tests; their half driven in headless Chromium 2026-12-14; merged page only `node --check`ed; not yet seen in the app |
 | Per-layer statistics split by filament (C++) | done | Catch2 tests, CLI check |
 | Slice plan + "enough filament?" check | done, reviewed | unit tests; not yet seen in the app |
 | Print tracking through the host (deduct on finish, estimate on fail) | works | real P1S prints: deducted on finish (2026-12-03); a print cancelled at about layer 65 of 350 (2026-12-04) was charged an estimate of 42 g of 180 g |
@@ -23,7 +24,7 @@ Last updated: 2026-12-14.
 | Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | works | real P1S + AMS print 2026-12-03, two filaments (`ams0-0`, `ams0-1`): plan had `slot_mapping`, each spool charged its own grams; job name from the printer matched the sent name |
 | Filaments as a top-level tab (layout prototype) | works | headless screenshot 2026-11-26: tab shows the preset and its pages; **test script steps 2-11 not run** |
-| Upstream sync | merged upstream `db8237ecc7` (15 commits) on 2026-12-14; before that `44305b1178` (109) | app rebuilt; Python 115, `fff_print` 959, `slic3rutils` 1911 pass |
+| Upstream sync | merged upstream `4d70f35586` (10 commits) and `db8237ecc7` (15) on 2026-12-14; before that `44305b1178`, `f11840579d` | app rebuilt on each side before the merge; Python and C++ tests not rerun after the merge |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
 
@@ -56,7 +57,9 @@ Last updated: 2026-12-14.
 - First start shows a small "Do you want to continue?" dialog about the TLS certificate
   store before the splash screen; it can hide behind other windows. Tick "Remember my
   choice".
-- Our build's data folder is `~/.config/OrcaSlicer` (separate from the Flatpak install).
+- Our build's data folder is `~/.config/LynxSlicer`; the first start copies `~/.config/OrcaSlicer` into it
+  (`migrate_orca_datadir` in `GUI_App.cpp`; logs, cache and locks stay behind, `OrcaSlicer.conf` becomes
+  `LynxSlicer.conf`). To redo it, delete `~/.config/LynxSlicer`.
 - Python tests: `cd lynx/core && uv run -q --with paho-mqtt python3 -m unittest discover -s tests`.
 - C++ tests: `ctest --test-dir build/tests/<suite>`; ours are in `fff_print`
   (`-L GCodeStatistics`) and `slic3rutils` (`[PluginFsUtils]`).
@@ -74,6 +77,21 @@ Last updated: 2026-12-14.
   objects are fetched on demand.
 
 ## Things learned that are easy to forget
+
+- The rename (2026-12-14): `SLIC3R_APP_NAME` and `SLIC3R_APP_KEY` are `LynxSlicer` (`version.inc`), so the
+  data folder, the app config file, window titles and the G-code header say LynxSlicer. Kept on purpose:
+  the gettext catalog (`SLIC3R_TRANSLATION_DOMAIN`, `OrcaSlicer.mo`), the 3MF identity tags
+  (`BambuStudio-…` and `OrcaSlicer`, which Orca and Bambu Studio use to read projects), the binary name
+  `orca-slicer`, the macOS bundle name, user agents and client ids sent to other services, and messages
+  meant for developers (MCP, Python API). Translated strings are renamed at run time by
+  `I18N::rebrand`, which leaves "Orca Cloud", "Orca Cube" and other capitalised "Orca …" names, file
+  names and URLs alone; so neither the msgids nor the catalogs differ from upstream's. Text about
+  OrcaSlicer itself (its history, origin and copyright in the About dialog) skips the rename
+  (`translate_about_orca`), so LynxSlicer never claims Orca's record. `SLIC3R_APP_FULL_NAME` and
+  `GCODEVIEWER_APP_NAME` (`libslic3r.h`) follow `SLIC3R_APP_NAME`. The plug-in audit denies
+  `OrcaSlicer.conf` as well as `LynxSlicer.conf`, since upstream's folder keeps its copy.
+- The logos are generated: `python3 lynx/branding/generate.py` writes every logo file over upstream's,
+  under the same names, from `lynx/branding/mark.svg`. Rerun it if an upstream merge brings a logo back.
 
 - The plug-in host hands `on_message` a parsed dict, not a JSON string.
 - Page handlers run on the UI thread; lifecycle events run on the thread that fired them
@@ -159,11 +177,12 @@ Bugs seen by the user, not fixed:
   ticked in the filament selection. A base should be any system preset of the type.
 
 Not done yet:
-- Rename the application to LynxSlicer (then re-check that the Bambu network plug-in
-  still loads).
+- Re-check by hand after the rename: the Bambu network plug-in loads and the P1P connects; the data
+  folder was copied (presets, login, Spools database); Moonraker still reads thumbnails and metadata
+  from our G-code (it now says "generated by LynxSlicer").
 - Layout beyond the prototype: Printers tab, Print Settings tab, right panel, removing
   `ParamsDialog`, merged Plater tab (estimate in PLAN.md section 3).
-- Calibration wizard, PrusaLink driver, edit/delete for filaments in the page (printers can be removed).
+- Calibration wizard, PrusaLink driver.
 - macOS packaging rule for the plug-in is written but untested.
 
 Idea, waiting for the owner's CMYW spools (Bambu PLA Basic bundle): colour mixing is already in
