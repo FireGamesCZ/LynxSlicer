@@ -123,20 +123,30 @@ PAGE = r"""<!doctype html>
     }
     return node;
   }
+  // The Replace / Cancel prompt of a button; at most one per button. st (the Move panel's S.open) keeps it across re-renders.
+  function clearAsk(btn, st) { if (btn._ask) btn._ask.remove(); btn._ask = null; if (st) st.ask = null; }
+  function askReplace(btn, err, held, resend, st) {
+    clearAsk(btn);
+    var ask = el("span", { className: "sub", role: "alert" }, err + " ");
+    ask.appendChild(el("button", { type: "button", className: "primary", onclick: function () {
+      clearAsk(btn, st); btn.focus(); resend(held); } }, "Replace"));
+    ask.appendChild(el("button", { type: "button", onclick: function () { clearAsk(btn, st); btn.focus(); } }, "Cancel"));
+    btn._ask = ask;
+    btn.parentNode.appendChild(ask);
+  }
   // Like call() but the button stays disabled until the reply arrives, so a double click cannot repeat the request.
-  function send(btn, op, args, done) {
+  // A conflict (the slot holds another spool) asks next to the button and resends with replace=<that spool's id> on yes.
+  function send(btn, op, args, done, st) {
     if (btn.disabled) return;
+    clearAsk(btn, st);
     btn.disabled = true;
-    call(op, args, function (r) { btn.disabled = false; done(r); }, function (err, m) {
+    call(op, args, function (r) { btn.disabled = false; clearAsk(btn, st); done(r); }, function (err, m) {
       btn.disabled = false;
       if (!(m && m.conflict)) return;
-      // the slot holds another spool: ask next to the button, and resend with replace on yes
-      var ask = el("span", { className: "sub", role: "alert" }, err + " ");
-      function close() { ask.remove(); btn.focus(); }
-      ask.appendChild(el("button", { type: "button", className: "primary", onclick: function () {
-        close(); send(btn, op, Object.assign({}, args, { replace: true }), done); } }, "Replace"));
-      ask.appendChild(el("button", { type: "button", onclick: close }, "Cancel"));
-      btn.parentNode.appendChild(ask);
+      function resend(held) { send(btn, op, Object.assign({}, args, { replace: held }), done, st); }
+      if (btn.isConnected) { if (st) st.ask = { err: err, held: m.held_id, args: args }; askReplace(btn, err, m.held_id, resend, st); }
+      else if (st && S.open === st) { st.ask = { err: err, held: m.held_id, args: args }; render(); }  // the panel was rebuilt meanwhile
+      else showError(err);
     });
   }
   function field(label, input) { return el("label", {}, label, input); }
@@ -208,9 +218,9 @@ PAGE = r"""<!doctype html>
   }
   function key(id, kind) { return "s" + id + "-" + kind; }
   // Run an op from a panel button, close the panel, return focus to the control that opened it.
-  function act(btn, op, args) {
+  function act(btn, op, args, st) {
     var k = key(S.open.id, S.open.kind);
-    send(btn, op, args, function () { S.open = null; S.focus = { key: k }; refresh(); });
+    send(btn, op, args, function () { S.open = null; S.focus = { key: k }; refresh(); }, st);
   }
   function toggle(id, kind) {
     var opening = !(S.open && S.open.id === id && S.open.kind === kind);
@@ -265,10 +275,13 @@ PAGE = r"""<!doctype html>
         showHint();
         if (!r.connected) hint.textContent = "Printer not connected: showing the external spool and one AMS. " + hint.textContent;
       }, function (err) {
-        if (mine !== token || same) return;  // a failed re-read keeps the old options
-        asked = null;
+        if (mine !== token) return;
+        var kept = done && same;  // a failed re-read after a completed load keeps the old options
         done = true;
-        sel.disabled = false;  // only "Not loaded" is on offer, so a submit saves the spool as not loaded (the hint says so)
+        sel.disabled = false;
+        if (kept) return;
+        if (!sel.options.length) sel.appendChild(notLoaded());
+        asked = null;  // only "Not loaded" is on offer, so a submit saves the spool as not loaded (the hint says so)
         hint.textContent = "Could not load the slots: " + (err || "unknown error") + "; the spool will be saved as not loaded.";
       });
     }
@@ -314,7 +327,7 @@ PAGE = r"""<!doctype html>
         var form = e.target;
         send(addSpool, "add_spool", Object.assign({ filament_id: Number(sFil.value), initial_g: num(sG.value) }, place(sPr, sSlot)),
           function () { form.reset(); sSlot.load(); refresh(); });
-      } },
+      }, onreset: function () { clearAsk(addSpool); } },
         field("Filament", sFil), field("Filament on spool (g)", sG), field("Printer", sPr), slotField(sSlot), addSpool);
     var spoolNote = el("p", { className: "empty-note" }, "Add a filament first.");
     box.appendChild(el("details", {}, el("summary", {}, "Add spool"), spoolNote, spoolForm));
@@ -383,14 +396,19 @@ PAGE = r"""<!doctype html>
       if (o.pr === undefined) { o.pr = s.printer_id == null ? "" : String(s.printer_id); o.slot = s.slot || ""; }
       pr.value = o.pr;
       var slot = slotPicker(pr, o.slot);
-      pr.addEventListener("change", function () { o.pr = pr.value; o.slot = ""; });
-      slot.sel.addEventListener("change", function () { o.slot = slot.sel.value; });
+      pr.addEventListener("change", function () { o.pr = pr.value; o.slot = ""; clearAsk(mb, o); });
+      slot.sel.addEventListener("change", function () { o.slot = slot.sel.value; clearAsk(mb, o); });
       var mb = el("button", { type: "submit", className: "primary" }, "Assign");
       form = el("form", { onsubmit: function (e) {
         e.preventDefault();
         if (!slot.ready()) return;
-        act(mb, "assign_spool", Object.assign({ spool_id: s.id }, place(pr, slot)));
+        act(mb, "assign_spool", Object.assign({ spool_id: s.id }, place(pr, slot)), o);
       } }, field("Printer", pr), slotField(slot), mb);
+      if (o.ask) {  // a conflict is pending: show its prompt again on the rebuilt form
+        var q = o.ask;
+        setTimeout(function () { if (mb.isConnected && S.open === o && o.ask === q) askReplace(mb, q.err, q.held,
+          function (h) { act(mb, "assign_spool", Object.assign({}, q.args, { replace: h }), o); }, o); }, 0);
+      }
     } else if (o.kind === "archive") {
       form = el("div", {}, "Archive this spool? It leaves the list and frees its slot; its usage history is kept. ",
         el("button", { type: "button", className: "primary", onclick: function (e) { act(e.currentTarget, "archive_spool", { spool_id: s.id }); } }, "Archive"));

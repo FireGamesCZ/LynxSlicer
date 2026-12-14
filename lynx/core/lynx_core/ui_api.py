@@ -19,7 +19,11 @@ class Bad(ValueError):
 
 
 class Conflict(Bad):
-    """The slot holds another spool; the page may ask the user and resend with replace=true."""
+    """The slot holds another spool; the page may ask the user and resend with replace=<held_id>."""
+
+    def __init__(self, message, held_id):
+        super().__init__(message)
+        self.held_id = held_id
 
 
 # --- argument validators: each takes (name, value) and returns the cleaned value ---
@@ -189,19 +193,19 @@ def _check_location(conn, printer_id, slot):
         _need(conn, inv.get_printer, printer_id, "printer")
 
 
-def _check_free(conn, printer_id, slot, spool_id=None, replace=False):
-    """Refuse to evict the spool in a slot unless the caller said replace."""
-    if replace or printer_id is None:
+def _check_free(conn, printer_id, slot, spool_id=None, replace=None):
+    """Refuse to evict the spool in a slot unless replace is the id of the spool that holds it now."""
+    if printer_id is None:
         return
     held = inv._slot_spool(conn, printer_id, slot)
-    if held is None or held == spool_id:
+    if held is None or held == spool_id or held == replace:
         return
     f = inv.get_filament(conn, inv.get_spool(conn, held)["filament_id"])
     name = " ".join(x for x in (f["vendor"], f["material"], f["name"]) if x)
-    raise Conflict(f"{slot_label(slot)} holds spool #{held} ({name}); replace it?")
+    raise Conflict(f"{slot_label(slot)} holds spool #{held} ({name}); replace it?", held)
 
 
-def add_spool(conn, filament_id, initial_g, printer_id=None, slot=None, replace=False):
+def add_spool(conn, filament_id, initial_g, printer_id=None, slot=None, replace=None):
     _need(conn, inv.get_filament, filament_id, "filament")
     _check_location(conn, printer_id, slot)
     _check_free(conn, printer_id, slot, replace=replace)
@@ -209,7 +213,7 @@ def add_spool(conn, filament_id, initial_g, printer_id=None, slot=None, replace=
                                 printer_id=printer_id, slot=slot or None)}
 
 
-def assign_spool(conn, spool_id, printer_id=None, slot=None, replace=False):
+def assign_spool(conn, spool_id, printer_id=None, slot=None, replace=None):
     _live_spool(conn, spool_id)
     _check_location(conn, printer_id, slot)
     _check_free(conn, printer_id, slot, spool_id, replace)
@@ -341,9 +345,9 @@ OPS = {
     "printer_slots": (printer_slots, dict(printer_id=_id), ("printer_id",)),
     "tracking_status": (tracking_status, {}, ()),
     "list_spools": (list_spools, dict(include_archived=_flag), ()),
-    "add_spool": (add_spool, dict(filament_id=_id, initial_g=_pos, printer_id=_id, slot=_text, replace=_flag),
+    "add_spool": (add_spool, dict(filament_id=_id, initial_g=_pos, printer_id=_id, slot=_text, replace=_id),
                   ("filament_id", "initial_g")),
-    "assign_spool": (assign_spool, dict(spool_id=_id, printer_id=_id, slot=_text, replace=_flag), ("spool_id",)),
+    "assign_spool": (assign_spool, dict(spool_id=_id, printer_id=_id, slot=_text, replace=_id), ("spool_id",)),
     "weigh_spool": (weigh_spool, dict(spool_id=_id, gross_g=_pos), ("spool_id", "gross_g")),
     "log_manual_usage": (log_manual_usage, dict(spool_id=_id, grams=_pos, note=_text), ("spool_id", "grams")),
     "list_usage": (list_usage, dict(spool_id=_id), ("spool_id",)),
@@ -383,7 +387,7 @@ def handle(conn, message, device_status=None):
     try:
         return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status)}
     except Conflict as e:
-        return {"id": rid, "ok": False, "error": str(e), "conflict": True}
+        return {"id": rid, "ok": False, "error": str(e), "conflict": True, "held_id": e.held_id}
     except Bad as e:
         return {"id": rid, "ok": False, "error": str(e)}
     except sqlite3.Error as e:

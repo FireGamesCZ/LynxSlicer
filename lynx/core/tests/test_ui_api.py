@@ -61,7 +61,11 @@ class TestFlow(Base):
         r = self.call("add_spool", filament_id=f, initial_g=1, printer_id=p, slot="t1")
         self.assertTrue(r["conflict"])
         self.ok("assign_spool", spool_id=b, printer_id=p, slot="t1")  # its own slot is no conflict
-        self.ok("assign_spool", spool_id=a, printer_id=p, slot="t1", replace=True)
+        self.assertEqual(r["held_id"], b)
+        r = self.call("assign_spool", spool_id=a, printer_id=p, slot="t1", replace=b + 1)  # not the spool shown
+        self.assertTrue(r["conflict"])
+        self.assertEqual(r["held_id"], b)
+        self.ok("assign_spool", spool_id=a, printer_id=p, slot="t1", replace=b)
         by_id = {s["id"]: s["location"] for s in self.ok("list_spools")}
         self.assertEqual(by_id, {a: "X / t1", b: "Not loaded"})
 
