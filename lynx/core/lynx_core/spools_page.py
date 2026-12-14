@@ -438,16 +438,18 @@ PAGE = r"""<!doctype html>
     } }, label);
   }
   function editDone(btn, op, args) {
-    var k = ekey(S.edit.kind, S.edit.id, S.edit.mode), list = S.edit.kind;
-    send(btn, op, args, function () { S.edit = null; S.focus = { key: k, list: list }; refresh(); }, S.edit);
+    var e = S.edit;
+    if (!e) return;  // a second click or Enter after a successful save, before the re-render
+    var k = ekey(e.kind, e.id, e.mode), list = e.kind;
+    send(btn, op, args, function () { if (S.edit === e) { S.edit = null; S.focus = { key: k, list: list }; } refresh(); }, e);  // a reply for a closed editor must not close the one open now
   }
-  // Keep an Edit-form field's value in S.edit.d (and which field has focus) so a re-render that rebuilds the form restores them.
+  // Keep an Edit-form field's value in S.edit.d so a re-render that rebuilds the form restores them.
   function draft(name, input) {
     var d = S.edit.d || (S.edit.d = {}), e = S.edit, prop = input.type === "checkbox" ? "checked" : "value";
     if (name in d) input[prop] = d[name];
     function save() { d[name] = input[prop]; }
     input.addEventListener("input", save); input.addEventListener("change", save);
-    input.addEventListener("focus", function () { e.f = name; });
+    input.setAttribute("data-draft", name);
     if (e.f === name) setTimeout(function () { if (input.isConnected && S.edit === e && document.activeElement === document.body) input.focus(); }, 0);
     return input;
   }
@@ -460,7 +462,8 @@ PAGE = r"""<!doctype html>
     var tare = n("tare", f.spool_tare_g), dens = n("dens", f.density_g_cm3), price = n("price", f.price_per_kg), dia = n("dia", f.diameter_mm);
     dia.required = true;
     draft("color", col); draft("useCol", useCol);
-    col.addEventListener("input", function () { useCol.checked = true; S.edit.d.useCol = true; });
+    var d = S.edit.d;  // not S.edit at event time: a saved editor is already closed
+    col.addEventListener("input", function () { useCol.checked = true; d.useCol = true; });
     var b = el("button", { type: "submit", className: "primary" }, "Save");
     return el("form", { onsubmit: function (e) {
       e.preventDefault();
@@ -523,6 +526,8 @@ PAGE = r"""<!doctype html>
   }
 
   function render() {
+    var a = document.activeElement;
+    if (S.edit) S.edit.f = a && a.getAttribute && a.getAttribute("data-draft") || null;  // only focus that was in the editor is restored
     updateForms();
     renderManage();
     renderActivity();
