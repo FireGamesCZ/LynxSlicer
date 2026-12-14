@@ -102,7 +102,7 @@ PAGE = r"""<!doctype html>
     var p = m && pending[m.id];
     if (!p) return;
     delete pending[m.id];
-    if (m.ok) { showError(""); p.ok(m.result); } else { showError(m.error); if (p.fail) p.fail(); }
+    if (m.ok) { showError(""); p.ok(m.result); } else { showError(m.error); if (p.fail) p.fail(m.error); }
   });
 
   function showError(text) {
@@ -229,17 +229,22 @@ PAGE = r"""<!doctype html>
       sel.textContent = ""; hint.textContent = "";
       sel.disabled = true;
       if (prSel.value === "") return;
+      sel.appendChild(el("option", { value: "" }, "No slot"));  // first and default: nothing is evicted
       call("printer_slots", { printer_id: Number(prSel.value) }, function (r) {
         if (asked !== want) return;  // the printer was changed while this reply was on its way
         r.slots.forEach(function (x) {
           sel.appendChild(el("option", { value: x.slot, title: x.hint }, x.label + (x.spool_id != null ? " (has a spool)" : "")));
         });
-        sel.value = keep;
+        sel.value = keep || "";
         if (sel.selectedIndex < 0) sel.selectedIndex = 0;
         sel.disabled = false;
         showHint();
         if (!r.connected) hint.textContent = "Printer not connected: showing the external spool and one AMS. " + hint.textContent;
-      }, function () { asked = null; });
+      }, function (err) {
+        asked = null;
+        sel.disabled = false;  // only "No slot" is on offer, so nothing unloaded can be submitted
+        hint.textContent = "Could not load the slots: " + (err || "unknown error") + ". Saving without a slot.";
+      });
     }
     prSel.addEventListener("change", load);
     sel.addEventListener("change", showHint);
