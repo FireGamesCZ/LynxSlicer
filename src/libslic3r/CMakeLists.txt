@@ -102,6 +102,8 @@ set(lisbslic3r_sources
     BuildVolume.hpp
     calib.cpp
     calib.hpp
+    FilamentCalibration.cpp
+    FilamentCalibration.hpp
     Circle.cpp
     Circle.hpp
     ClipperUtils.cpp
