@@ -195,6 +195,9 @@ py::object device_status(const std::string& dev_id)
         add_tray(tray.id, "0", tray);
 
     py::dict out;
+    // False when the machine is known but no status push arrived lately: the trays are then stale or
+    // only the external one.
+    out["connected"]    = machine->is_connected();
     out["state"]        = machine->print_status;
     out["percent"]      = machine->mc_print_percent;
     const bool layers_known = machine->is_support_layer_num && machine->m_layer_num_current;

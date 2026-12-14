@@ -69,6 +69,7 @@ class Tracker:
         if len(printers) != 1:
             return None  # which printer it is for is not known before sending
         status = device_status(printers[0]["serial"]) if device_status and printers[0]["serial"] else None
+        status = status if status and status.get("connected", True) else None  # offline: trays are only the external one
         # Not connected: whether an AMS holds the filament is unknown, so no slot is assumed. With an AMS the
         # slot is picked in the print dialog; until then the filament keeps its id and the page says so.
         checked = _slot_plan(plan, status.get("trays") or []) if status else plan

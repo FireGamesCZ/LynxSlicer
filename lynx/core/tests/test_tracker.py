@@ -225,6 +225,9 @@ class TestTracker(unittest.TestCase):
         offline = self.t.sliced(STATS, device_status=lambda sn: None)
         self.assertEqual([s["slot"] for s in offline["slots"]], ["0"])
         self.assertEqual([s["slot"] for s in self.t.sliced(STATS)["slots"]], ["0"])
+        # connected=False (the host knows the machine but gets no pushes) counts as no status
+        gone = self.t.sliced(STATS, device_status=lambda sn: {**status(trays=[{"slot": "ext", "exists": True}]), "connected": False})
+        self.assertEqual([s["slot"] for s in gone["slots"]], ["0"])
 
     def test_unknown_device_is_reported_once(self):
         self.assertEqual(self.st("IDLE", dev="WRONG"), [])

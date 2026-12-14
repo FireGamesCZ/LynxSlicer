@@ -201,6 +201,10 @@ class TestPrinterSlots(Base):
         self.assertEqual([s["slot"] for s in r["slots"]], ["ext", "ams0-0", "ams0-1"])
         self.assertIn("PETG #C0C0C0", r["slots"][1]["hint"])
         self.assertIn("empty", r["slots"][2]["hint"])
+        r = handle(self.c, {"id": 1, "op": "printer_slots", "args": {"printer_id": p}},
+                   lambda sn: {"connected": False, "trays": trays[:1]})["result"]
+        self.assertFalse(r["connected"])
+        self.assertEqual(len(r["slots"]), 5)
         # Not connected (or outside the app): the external spool and one AMS, plus a slot already in use.
         fil = inv.add_filament(self.c, material="PLA")
         inv.add_spool(self.c, filament_id=fil, initial_g=1000, printer_id=p, slot="ams1-2")

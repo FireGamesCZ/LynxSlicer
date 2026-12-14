@@ -295,6 +295,7 @@ def printer_slots(conn, printer_id, device_status=None):
     """Slots to offer for a printer: what it reports when connected, else the external spool and one AMS."""
     printer = _need(conn, inv.get_printer, printer_id, "printer")
     status = device_status(printer["serial"]) if device_status and printer["serial"] else None
+    status = status if status and status.get("connected", True) else None  # offline: trays are only the external one
     trays = {t["slot"]: t for t in (status or {}).get("trays") or []}
     names = list(trays) if trays else ["ext"] + [f"ams0-{i}" for i in range(4)]
     if "ext" not in names:
