@@ -354,7 +354,7 @@ PAGE = r"""<!doctype html>
         var form = e.target;
         send(addPrinter, "add_printer", { name: str(pName.value), driver: pDrv.value, serial: str(pSer.value) }, function () { form.reset(); refresh(); });
       } }, field("Name", pName), field("Driver", pDrv), field("Serial (optional)", pSer), addPrinter)));
-    F = { eP: eP, eSer: eSer, sFil: sFil, sPr: sPr, sSlot: sSlot, spoolForm: spoolForm, spoolNote: spoolNote };
+    F = { eP: eP, eSer: eSer, sFil: sFil, sPr: sPr, sSlot: sSlot, addSpool: addSpool, spoolForm: spoolForm, spoolNote: spoolNote };
   }
 
   function updateForms() {
@@ -365,7 +365,9 @@ PAGE = r"""<!doctype html>
     });
     F.sFil.value = v;
     if (F.sFil.selectedIndex < 0 && S.filaments.length) F.sFil.selectedIndex = 0;
+    var pr0 = F.sPr.value;
     fillPrinters(F.sPr);
+    if (F.sPr.value !== pr0) clearAsk(F.addSpool);  // the printer it was asked for is gone
     F.sSlot.load(true);  // slot assignments may have changed elsewhere on the page
     var ev = F.eP.value;
     F.eP.textContent = "";

@@ -66,6 +66,17 @@ class TestRemovePrinter(Base):
         self.assertEqual(self.ok("list_jobs")[0]["state"], "failed")
         self.assertEqual(self.ok("list_printers"), [])
 
+    def test_conflict_names_every_running_job_and_confirming_ends_all(self):
+        a = inv.start_job(self.c, self.p, "cubeA", {"slots": {}})
+        b = inv.start_job(self.c, self.p, "cubeB", {"slots": {}})
+        r = handle(self.c, {"id": 1, "op": "remove_printer", "args": {"printer_id": self.p}})
+        self.assertEqual(r["held_id"], b)
+        self.assertIn("cubeA", r["error"])
+        self.assertIn("cubeB", r["error"])
+        self.ok("remove_printer", printer_id=self.p, end_running=b)
+        self.assertEqual({j["state"] for j in self.ok("list_jobs")}, {"failed"})
+        self.assertEqual(self.ok("list_printers"), [])
+
     def test_archived_printer_is_unknown_everywhere(self):
         self.ok("remove_printer", printer_id=self.p)
         self.err("add_spool", "does not exist", filament_id=self.f, initial_g=10, printer_id=self.p, slot="ext")

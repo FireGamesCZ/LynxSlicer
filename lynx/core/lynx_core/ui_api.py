@@ -174,10 +174,10 @@ def remove_printer(conn, printer_id, end_running=None):
     running = conn.execute("SELECT id, name, started_at FROM job WHERE printer_id = ? AND state = 'running'"
                            " ORDER BY id DESC", (printer_id,)).fetchall()
     if running and running[0]["id"] != end_running:
-        j = running[0]
-        raise Conflict(f"A print is recorded as running on {p['name']} (job {j['name']}, started "
-                       f"{(j['started_at'] or '').replace('T', ' ')[:16]}). Remove anyway? The job is ended as "
-                       "failed and you enter its filament use by hand.", j["id"], "end_running", "Remove anyway")
+        jobs = "; ".join(f"{j['name']}, started {(j['started_at'] or '').replace('T', ' ')[:16]}" for j in running)
+        raise Conflict(f"A print is recorded as running on {p['name']} ({jobs}). Remove anyway? Every such job is "
+                       "ended as failed and you enter its filament use by hand.", running[0]["id"], "end_running",
+                       "Remove anyway")
     for j in running:  # the end was never reported (app closed, printer gone): end it as the tracker does a lost job
         inv.finish_job(conn, j["id"], "failed")
     with conn:  # hidden, not deleted: jobs and calibrations keep referring to it
