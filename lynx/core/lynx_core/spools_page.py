@@ -220,7 +220,7 @@ PAGE = r"""<!doctype html>
   function printerSelect() { var sel = el("select"); fillPrinters(sel); return sel; }
   // Slot choices come from the printer (printer_slots), named as on its screen; the hint says where the slot is.
   function slotPicker(prSel, initial) {
-    var sel = el("select"), hint = el("span", { className: "sub" }), asked = null, token = 0, first = true;
+    var sel = el("select"), hint = el("span", { className: "sub" }), asked = null, token = 0, first = true, done = true;
     function showHint() { var o = sel.options[sel.selectedIndex]; hint.textContent = o ? o.title : ""; }
     function load() {
       if (asked === prSel.value) return;  // a refill of the printer list keeps the loaded slots
@@ -229,10 +229,12 @@ PAGE = r"""<!doctype html>
       first = false;
       sel.textContent = ""; hint.textContent = "";
       sel.disabled = true;
-      if (prSel.value === "") return;
+      done = prSel.value === "";
+      if (done) return;
       sel.appendChild(el("option", { value: "" }, "Not loaded"));  // first and default: nothing is evicted
       call("printer_slots", { printer_id: Number(prSel.value) }, function (r) {
         if (mine !== token) return;  // the printer was changed while this reply was on its way
+        done = true;
         r.slots.forEach(function (x) {
           sel.appendChild(el("option", { value: x.slot, title: x.hint }, x.label + (x.spool_id != null ? " (has a spool)" : "")));
         });
@@ -244,14 +246,16 @@ PAGE = r"""<!doctype html>
       }, function (err) {
         if (mine !== token) return;
         asked = null;
-        sel.disabled = false;  // only "Not loaded" is on offer, so nothing unloaded can be submitted
+        done = true;
+        sel.disabled = false;  // only "Not loaded" is on offer, so a submit saves the spool as not loaded (the hint says so)
         hint.textContent = "Could not load the slots: " + (err || "unknown error") + "; the spool will be saved as not loaded.";
       });
     }
     prSel.addEventListener("change", load);
     sel.addEventListener("change", showHint);
     load();
-    return { sel: sel, hint: hint, load: load };
+    // ready(): false while the slots of a chosen printer are loading, so a submit must wait.
+    return { sel: sel, hint: hint, load: load, ready: function () { return done; } };
   }
   function slotField(p) { return el("label", {}, "Slot", p.sel, p.hint); }
 
@@ -280,6 +284,7 @@ PAGE = r"""<!doctype html>
     var addSpool = el("button", { type: "submit", className: "primary" }, "Add spool");
     var spoolForm = el("form", { onsubmit: function (e) {
         e.preventDefault();
+        if (!sSlot.ready()) return;
         var form = e.target;
         send(addSpool, "add_spool", { filament_id: Number(sFil.value), initial_g: num(sG.value),
           printer_id: sPr.value === "" || !sSlot.sel.value ? null : Number(sPr.value), slot: sSlot.sel.value || null },
@@ -354,6 +359,7 @@ PAGE = r"""<!doctype html>
       var mb = el("button", { type: "submit", className: "primary" }, "Assign");
       form = el("form", { onsubmit: function (e) {
         e.preventDefault();
+        if (!slot.ready()) return;
         act(mb, "assign_spool", { spool_id: s.id, printer_id: pr.value === "" || !slot.sel.value ? null : Number(pr.value), slot: slot.sel.value || null });
       } }, field("Printer", pr), slotField(slot), mb);
     } else if (o.kind === "archive") {
