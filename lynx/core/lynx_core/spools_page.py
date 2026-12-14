@@ -126,11 +126,11 @@ PAGE = r"""<!doctype html>
   }
   // The Replace / Cancel prompt of a button; at most one per button. st (the Move panel's S.open) keeps it across re-renders.
   function clearAsk(btn, st) { if (btn._ask) btn._ask.remove(); btn._ask = null; if (st) st.ask = null; }
-  function askReplace(btn, err, held, resend, st) {
+  function askReplace(btn, err, held, resend, st, label) {
     clearAsk(btn);
     var ask = el("span", { className: "sub", role: "alert" }, err + " ");
     ask.appendChild(el("button", { type: "button", className: "primary", onclick: function () {
-      clearAsk(btn, st); btn.focus(); resend(held); } }, "Replace"));
+      clearAsk(btn, st); btn.focus(); resend(held); } }, label || "Replace"));
     ask.appendChild(el("button", { type: "button", onclick: function () { clearAsk(btn, st); btn.focus(); } }, "Cancel"));
     btn._ask = ask;
     btn.parentNode.appendChild(ask);
@@ -144,8 +144,8 @@ PAGE = r"""<!doctype html>
     call(op, args, function (r) { btn.disabled = false; clearAsk(btn, st); done(r); }, function (err, m) {
       btn.disabled = false;
       if (!(m && m.conflict)) return;
-      function resend(held) { send(btn, op, Object.assign({}, args, { replace: held }), done, st); }
-      if (btn.isConnected) { if (st) st.ask = { err: err, held: m.held_id, args: args }; askReplace(btn, err, m.held_id, resend, st); }
+      function resend(held) { var a = {}; a[m.arg || "replace"] = held; send(btn, op, Object.assign({}, args, a), done, st); }
+      if (btn.isConnected) { if (st) st.ask = { err: err, held: m.held_id, args: args }; askReplace(btn, err, m.held_id, resend, st, m.action); }
       else if (st && S.open === st) { st.ask = { err: err, held: m.held_id, args: args }; render(); }  // the panel was rebuilt meanwhile
       else showError(err);
     });
@@ -329,7 +329,8 @@ PAGE = r"""<!doctype html>
         var form = e.target;
         send(addSpool, "add_spool", Object.assign({ filament_id: Number(sFil.value), initial_g: num(sG.value) }, place(sPr, sSlot)),
           function () { form.reset(); sSlot.load(); refresh(); });
-      }, onreset: function () { clearAsk(addSpool); } },
+      }, onreset: function () { clearAsk(addSpool); },
+        onchange: function () { clearAsk(addSpool); }, oninput: function () { clearAsk(addSpool); } },
         field("Filament", sFil), field("Filament on spool (g)", sG), field("Printer", sPr), slotField(sSlot), addSpool);
     var spoolNote = el("p", { className: "empty-note" }, "Add a filament first.");
     box.appendChild(el("details", {}, el("summary", {}, "Add spool"), spoolNote, spoolForm));
@@ -398,7 +399,7 @@ PAGE = r"""<!doctype html>
       var pr = printerSelect();
       if (o.pr === undefined) { o.pr = s.printer_id == null ? "" : String(s.printer_id); o.slot = s.slot || ""; }
       pr.value = o.pr;
-      if (pr.selectedIndex < 0) { pr.selectedIndex = 0; o.pr = ""; o.slot = ""; }  // that printer was removed
+      if (pr.selectedIndex < 0) { pr.selectedIndex = 0; o.pr = ""; o.slot = ""; o.ask = null; }  // that printer was removed
       var slot = slotPicker(pr, o.slot);
       pr.addEventListener("change", function () { o.pr = pr.value; o.slot = ""; clearAsk(mb, o); });
       slot.sel.addEventListener("change", function () { o.slot = slot.sel.value; clearAsk(mb, o); });

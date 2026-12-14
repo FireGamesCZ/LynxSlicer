@@ -21,9 +21,11 @@ class Bad(ValueError):
 class Conflict(Bad):
     """The slot holds another spool; the page may ask the user and resend with replace=<held_id>."""
 
-    def __init__(self, message, held_id):
+    def __init__(self, message, held_id, arg="replace", action="Replace"):
         super().__init__(message)
         self.held_id = held_id
+        self.arg = arg  # the argument the page resends with held_id to confirm
+        self.action = action  # the confirm button's label
 
 
 # --- argument validators: each takes (name, value) and returns the cleaned value ---
@@ -167,10 +169,17 @@ def update_printer(conn, printer_id, name=None, serial=None, host=None, model=No
     return {"id": printer_id}
 
 
-def remove_printer(conn, printer_id):
+def remove_printer(conn, printer_id, end_running=None):
     p = _live_printer(conn, printer_id)
-    if conn.execute("SELECT 1 FROM job WHERE printer_id = ? AND state = 'running'", (printer_id,)).fetchone():
-        raise Bad(f"A print is running on {p['name']}; remove it after the print ends.")
+    running = conn.execute("SELECT id, name, started_at FROM job WHERE printer_id = ? AND state = 'running'"
+                           " ORDER BY id DESC", (printer_id,)).fetchall()
+    if running and running[0]["id"] != end_running:
+        j = running[0]
+        raise Conflict(f"A print is recorded as running on {p['name']} (job {j['name']}, started "
+                       f"{(j['started_at'] or '').replace('T', ' ')[:16]}). Remove anyway? The job is ended as "
+                       "failed and you enter its filament use by hand.", j["id"], "end_running", "Remove anyway")
+    for j in running:  # the end was never reported (app closed, printer gone): end it as the tracker does a lost job
+        inv.finish_job(conn, j["id"], "failed")
     with conn:  # hidden, not deleted: jobs and calibrations keep referring to it
         conn.execute("UPDATE printer SET archived = 1, serial = NULL WHERE id = ?", (printer_id,))
         conn.execute("UPDATE spool SET printer_id = NULL, slot = NULL WHERE printer_id = ?", (printer_id,))
@@ -358,7 +367,7 @@ OPS = {
                     ("name", "driver")),
     "update_printer": (update_printer, dict(printer_id=_id, name=_text, serial=_text, host=_text, model=_text),
                        ("printer_id",)),
-    "remove_printer": (remove_printer, dict(printer_id=_id), ("printer_id",)),
+    "remove_printer": (remove_printer, dict(printer_id=_id, end_running=_id), ("printer_id",)),
     "list_jobs": (list_jobs, {}, ()),
     "printer_slots": (printer_slots, dict(printer_id=_id), ("printer_id",)),
     "tracking_status": (tracking_status, {}, ()),
@@ -405,7 +414,8 @@ def handle(conn, message, device_status=None):
     try:
         return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status)}
     except Conflict as e:
-        return {"id": rid, "ok": False, "error": str(e), "conflict": True, "held_id": e.held_id}
+        return {"id": rid, "ok": False, "error": str(e), "conflict": True, "held_id": e.held_id,
+                "arg": e.arg, "action": e.action}
     except Bad as e:
         return {"id": rid, "ok": False, "error": str(e)}
     except sqlite3.Error as e:

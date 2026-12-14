@@ -47,12 +47,24 @@ class TestRemovePrinter(Base):
 
     def test_refused_cases(self):
         j = inv.start_job(self.c, self.p, "cube", {"slots": {}})
-        self.err("remove_printer", "A print is running on P1P; remove it after the print ends.", printer_id=self.p)
+        r = handle(self.c, {"id": 1, "op": "remove_printer", "args": {"printer_id": self.p}})
+        self.assertEqual((r["ok"], r["conflict"], r["held_id"], r["arg"]), (False, True, j, "end_running"))
+        self.assertIn("recorded as running on P1P", r["error"])
         self.assertEqual(len(self.ok("list_printers")), 1)
         inv.finish_job(self.c, j, "failed")
         self.err("remove_printer", "does not exist", printer_id=999)
         self.ok("remove_printer", printer_id=self.p)
         self.err("remove_printer", "does not exist", printer_id=self.p)
+
+    def test_remove_ends_the_running_job_only_when_confirmed_by_id(self):
+        j = inv.start_job(self.c, self.p, "cube", {"slots": {}})
+        for bad in (j + 1, None):
+            args = {"printer_id": self.p, **({} if bad is None else {"end_running": bad})}
+            self.assertTrue(handle(self.c, {"id": 1, "op": "remove_printer", "args": args})["conflict"])
+        self.assertEqual(inv.get_printer(self.c, self.p)["archived"], 0)
+        self.ok("remove_printer", printer_id=self.p, end_running=j)
+        self.assertEqual(self.ok("list_jobs")[0]["state"], "failed")
+        self.assertEqual(self.ok("list_printers"), [])
 
     def test_archived_printer_is_unknown_everywhere(self):
         self.ok("remove_printer", printer_id=self.p)
