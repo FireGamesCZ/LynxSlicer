@@ -106,6 +106,7 @@ class DesignPanel;
 class MainFrame;
 class WebViewPanel;
 class ParamsDialog;
+class LynxSettingsTabs;
 class RecordingIndicator;
 enum class Shortcut : uint8_t;
 struct KeyChord;
@@ -402,6 +403,7 @@ public:
 	void 		shutdown();
 
     Plater*     plater() { return m_plater; }
+    LynxSettingsTabs* lynx_tabs() const { return m_lynx_tabs.get(); }
 
     // BBS
     BBLTopbar* topbar() { return m_topbar; }
@@ -591,7 +593,7 @@ public:
     Notebook*             m_tabpanel{ nullptr };
     wxBoxSizer*           m_side_tools{ nullptr };
     ParamsPanel*          m_param_panel{ nullptr };
-    ParamsPanel*          m_filament_panel{ nullptr }; // the Filaments tab, hosting TabFilament
+    std::unique_ptr<LynxSettingsTabs> m_lynx_tabs; // the settings pages hosted as main tabs
     ParamsDialog*         m_param_dialog{ nullptr };
     //BBS
     SettingsDialog        m_settings_dialog;

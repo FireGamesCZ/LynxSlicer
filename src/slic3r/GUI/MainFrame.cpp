@@ -90,6 +90,7 @@
 #include "ProgressStatusBar.hpp"
 #include "3DScene.hpp"
 #include "ParamsDialog.hpp"
+#include "LynxSettingsTabs.hpp"
 #include "PrintHostDialogs.hpp"
 #include "RecordingIndicator.hpp"
 #include "ActionReplayDialog.hpp"
@@ -916,7 +917,7 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
                 sel = (sel + step) % count;
                 m_tabpanel->SetSelection(size_t(sel));
                 // Filaments vetoes being left, not being entered: retrying would repeat its warning.
-                if (m_tabpanel->GetSelection() == sel || m_tabpanel->GetCurrentPage() == m_filament_panel)
+                if (m_tabpanel->GetSelection() == sel || m_lynx_tabs->is_settings_page(m_tabpanel->GetCurrentPage()))
                     break;
             }
             // Focus the tab bar on any page but the canvases, since CHAR_HOOK gets no keys while a web page has focus
@@ -1631,10 +1632,8 @@ void MainFrame::init_tabpanel() {
         }
         //else if (panel == m_param_panel)
         //    m_param_panel->OnActivate();
-        else if (panel == m_filament_panel) {
-            wxGetApp().sidebar().begin_filament_edit();
-            m_filament_panel->OnActivate();
-        }
+        else if (m_lynx_tabs && m_lynx_tabs->is_settings_page(panel))
+            m_lynx_tabs->on_page_changed(panel);
 #ifdef SLIC3R_CAD
         else if (m_design_page != nullptr && panel == m_design_page) {
             // Re-sync the Design bed to the active printer: the panel is built before the
@@ -1685,15 +1684,10 @@ void MainFrame::init_tabpanel() {
     // Leaving the Filaments tab ends the edit, as closing the settings dialog does.
     m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGING, [this](wxBookCtrlEvent& e) {
         e.Skip();
-        if (e.GetEventObject() != m_tabpanel || e.GetOldSelection() == wxNOT_FOUND ||
-            m_tabpanel->GetPage(e.GetOldSelection()) != m_filament_panel)
+        if (e.GetEventObject() != m_tabpanel || e.GetOldSelection() == wxNOT_FOUND || !m_lynx_tabs)
             return;
-        if (Tab* tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT); tab && !tab->validate_filament_temperature_pairs()) {
+        if (!m_lynx_tabs->on_page_changing(m_tabpanel->GetPage(e.GetOldSelection())))
             e.Veto();
-            return;
-        }
-        m_param_dialog->finish_filament_edit();
-        wxGetApp().sidebar().finish_param_edit();
     });
 
     if (wxGetApp().is_editor()) {
@@ -2012,16 +2006,15 @@ void MainFrame::create_preset_tabs()
     //BBS: GUI refactor
     //m_param_panel = new ParamsPanel(m_tabpanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
     m_param_dialog = new ParamsDialog(m_plater);
-    // Built on the frame, then moved into the book: a Notebook parent gives a ParamsPanel the sidebar's Process top bar.
-    m_filament_panel = new ParamsPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
-    m_filament_panel->Reparent(m_tabpanel);
+    m_lynx_tabs = std::make_unique<LynxSettingsTabs>();
+    m_lynx_tabs->create(*this, m_tabpanel);
 
     add_created_tab(new TabPrint(m_param_panel), "cog");
     add_created_tab(new TabPrintPlate(m_param_panel), "cog");
     add_created_tab(new TabPrintObject(m_param_panel), "cog");
     add_created_tab(new TabPrintPart(m_param_panel), "cog");
     add_created_tab(new TabPrintLayer(m_param_panel), "cog");
-    add_created_tab(new TabFilament(m_filament_panel), "spool");
+    add_created_tab(new TabFilament(m_lynx_tabs->filament_panel()), "spool");
     /* BBS work around to avoid appearance bug */
     //add_created_tab(new TabSLAPrint(m_param_panel));
     //add_created_tab(new TabSLAMaterial(m_param_panel));
@@ -2029,9 +2022,7 @@ void MainFrame::create_preset_tabs()
 
     m_param_panel->rebuild_panels();
     m_param_dialog->panel()->rebuild_panels();
-    m_filament_panel->rebuild_panels();
-    // No icon: the teal spool would vanish on the teal selected tab.
-    m_tabpanel->AddPage(TAB_ID_FILAMENTS, m_filament_panel, _L("Filaments"));
+    m_lynx_tabs->add_page();
     //m_tabpanel->AddPage(m_param_panel, "Parameters", "notebook_presets_active");
     //m_tabpanel->InsertPage(tpSettings, m_param_panel, _L("Parameters"), std::string("cog"));
 }
@@ -2055,7 +2046,7 @@ bool MainFrame::is_active_and_shown_tab(wxPanel* panel)
 {
     if (panel == m_param_panel)
         panel = m_plater;
-    else if (panel != m_filament_panel)
+    else if (!m_lynx_tabs || !m_lynx_tabs->is_settings_page(panel))
         return m_param_dialog->IsShown();
 
     if (m_tabpanel->GetCurrentPage() != panel)
@@ -2910,7 +2901,7 @@ void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
     //BBS GUI refactor: remove unused layout new/dlg
     //if (m_layout != ESettingsLayout::Dlg) // Do not update tabs if the Settings are in the separated dialog
     m_param_panel->msw_rescale();
-    m_filament_panel->msw_rescale();
+    m_lynx_tabs->msw_rescale();
     // A panel mid-build gets the pass once it is complete.
     ProjectPanel::when_built([](ProjectPanel& project) { project.msw_rescale(); });
     MonitorPanel::when_built([](MonitorPanel& monitor) { monitor.msw_rescale(); });
@@ -2979,7 +2970,7 @@ void MainFrame::on_sys_color_changed()
     // BBS
     m_tabpanel->Rescale();
     m_param_panel->msw_rescale();
-    m_filament_panel->msw_rescale();
+    m_lynx_tabs->sys_color_changed();
 
     // update Plater
     wxGetApp().plater()->sys_color_changed();

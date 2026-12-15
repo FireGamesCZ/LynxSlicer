@@ -1,5 +1,6 @@
 #include "Plater.hpp"
 #include "LazyPage.hpp"
+#include "LynxLayout.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "CalibUtils.hpp"
@@ -7072,11 +7073,8 @@ void Sidebar::begin_filament_edit()
     const PresetBundle& bundle = *wxGetApp().preset_bundle;
     const std::string&  name   = bundle.filaments.get_selected_preset_name();
     const int           count  = int(std::min(p->combos_filament.size(), bundle.filament_presets.size()));
-    auto holds = [&](int idx) { return idx >= 0 && idx < count && bundle.filament_presets[idx] == name; };
-    int idx = tab->get_combo_box()->get_filament_idx();
-    if (!holds(idx))
-        idx = int(std::find(bundle.filament_presets.begin(), bundle.filament_presets.begin() + count, name) - bundle.filament_presets.begin());
-    if (!holds(idx))
+    const int idx = pick_filament_slot(bundle.filament_presets, size_t(count), name, tab->get_combo_box()->get_filament_idx());
+    if (idx < 0)
         return;
     tab->get_combo_box()->set_filament_idx(idx);
     p->editing_filament = idx;

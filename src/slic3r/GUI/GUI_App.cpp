@@ -201,6 +201,7 @@
 #include "GUI_Utils.hpp"
 #include "3DScene.hpp"
 #include "MainFrame.hpp"
+#include "LynxSettingsTabs.hpp"
 #include "Plater.hpp"
 #include "AgentActivityPanel.hpp"
 #include "RunScriptPanel.hpp"
@@ -9210,8 +9211,8 @@ void GUI_App::update_mode()
     //BBS: GUI refactor
     if (mainframe->m_param_panel)
         mainframe->m_param_panel->update_mode();
-    if (mainframe->m_filament_panel)
-        mainframe->m_filament_panel->update_mode();
+    if (mainframe->lynx_tabs())
+        mainframe->lynx_tabs()->update_mode();
     if (mainframe->m_param_dialog)
         mainframe->m_param_dialog->panel()->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())

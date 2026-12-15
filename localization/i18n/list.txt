@@ -153,6 +153,7 @@ src/slic3r/GUI/Calibration.cpp
 src/slic3r/GUI/CameraPopup.cpp
 src/slic3r/GUI/ConnectPrinter.cpp
 src/slic3r/GUI/HMSPanel.cpp
+src/slic3r/GUI/LynxSettingsTabs.cpp
 src/slic3r/GUI/MainFrame.cpp
 src/slic3r/GUI/Mcp/McpPersonContext.cpp
 src/slic3r/GUI/Mcp/Tools/AppTools.cpp

@@ -81,6 +81,7 @@ add_executable(${_TEST_NAME}_tests
     test_plugin_audit.cpp
     test_python_script_runner.cpp
     test_plugin_operations.cpp
+    test_lynx_layout.cpp
     test_plugin_json_depth.cpp
     test_plugin_permission_validation.cpp
     test_shortcuts.cpp

@@ -482,6 +482,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/LibVGCode/LibVGCodeWrapper.cpp
     GUI/LinuxDisplayBackend.cpp
     GUI/LinuxDisplayBackend.hpp
+    GUI/LynxLayout.hpp
+    GUI/LynxSettingsTabs.cpp
+    GUI/LynxSettingsTabs.hpp
     GUI/MainFrame.cpp
     GUI/MainFrame.hpp
     GUI/MarkdownTip.cpp
