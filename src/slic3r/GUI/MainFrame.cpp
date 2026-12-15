@@ -2011,7 +2011,7 @@ void MainFrame::create_preset_tabs()
     m_lynx_tabs = std::make_unique<LynxSettingsTabs>();
     m_lynx_tabs->create(*this, m_tabpanel);
 
-    add_created_tab(new TabPrint(m_param_panel), "cog");
+    add_created_tab(new TabPrint(m_lynx_tabs->print_panel()), "cog");
     add_created_tab(new TabPrintPlate(m_param_panel), "cog");
     add_created_tab(new TabPrintObject(m_param_panel), "cog");
     add_created_tab(new TabPrintPart(m_param_panel), "cog");
@@ -4587,8 +4587,8 @@ void MainFrame::prebuild_pages_when_idle()
 {
     m_idle.clear();
     m_idle.add(m_gl_prebuild);
-    if (m_param_panel)
-        m_idle.add(m_param_panel->settings_page_prebuild());
+    if (m_lynx_tabs)
+        m_idle.add(m_lynx_tabs->print_panel()->settings_page_prebuild());
     m_idle.add(m_prepare_layout_prebuild);
     for (LazyBase* page : m_lazy_pages)
         if (page->prebuild_order() >= 0)

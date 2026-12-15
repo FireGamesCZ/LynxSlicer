@@ -47,6 +47,7 @@
 #endif
 #define TAB_ID_PREPARE       "prepare"
 #define TAB_ID_PREVIEW       "preview"
+#define TAB_ID_PRINT_SETTINGS "print_settings"
 #define TAB_ID_FILAMENTS     "filaments"
 #define TAB_ID_PRINTERS      "printers"
 #define TAB_ID_MONITOR       "monitor"

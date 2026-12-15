@@ -5,13 +5,16 @@
 
 class wxWindow;
 class Notebook;
+class StaticBox;
+class ScalableButton;
 
 namespace Slic3r { namespace GUI {
 
 class MainFrame;
 class ParamsPanel;
+class PlaterPresetComboBox;
 
-// The settings pages hosted as main-window tabs: for now the Filaments and Printers pages, which host TabFilament and TabPrinter.
+// The settings pages hosted as main-window tabs: the Print settings, Filaments and Printers pages, which host TabPrint, TabFilament and TabPrinter.
 class LynxSettingsTabs
 {
 public:
@@ -19,9 +22,11 @@ public:
     void create(MainFrame& frame, Notebook* tabs);
     void add_page();
 
+    ParamsPanel* print_panel() const { return m_print_panel; }
     ParamsPanel* filament_panel() const { return m_filament_panel; }
     ParamsPanel* printer_panel() const { return m_printer_panel; }
     bool         printer_page_shown() const;
+    bool         print_page_shown() const;
     bool         is_settings_page(wxWindow* page) const;
 
     // The tab book switched to `page`: starts the edit when it is a settings page.
@@ -42,9 +47,13 @@ public:
 
     static bool supports_multiple_bed_types();
 
+    // The sidebar's process preset row (bordered box with the selector and its edit button); `combo` is the selector.
+    static StaticBox* create_print_preset_row(wxWindow* parent, PlaterPresetComboBox*& combo, ScalableButton*& edit_btn);
+
 private:
     MainFrame*   m_frame{nullptr};
     Notebook*    m_tabs{nullptr};
+    ParamsPanel* m_print_panel{nullptr};
     ParamsPanel* m_filament_panel{nullptr};
     ParamsPanel* m_printer_panel{nullptr};
     // The multi-bed-type capability when the Printers page was entered; a change is normalised on leaving.

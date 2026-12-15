@@ -177,6 +177,8 @@ class ParamsPanel : public wxPanel
         void update_mode();
         void msw_rescale();
         void switch_to_global();
+        bool objects_intent() const; // the last of switch_to_object()/switch_to_global() wins
+        void reset_objects_intent(); // a jump consumed switch_to_object(); the next one is global unless asked again
         void switch_to_object(bool with_tips = false);
 
         void notify_object_config_changed();

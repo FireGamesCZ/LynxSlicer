@@ -2297,9 +2297,13 @@ Field* Tab::get_field(const t_config_option_key& opt_key, Page** selected_page, 
 Tab* get_tab_for_option(const std::string& opt_key, Preset::Type type)
 {
     if (type == Preset::TYPE_PRINT) {
-        if (auto panel = wxGetApp().params_panel()) {
+        // A model tab takes the jump while the Objects intent is set (switch_to_object(), reset after each jump);
+        // from the Print settings page it is always the global tab.
+        auto panel = wxGetApp().params_panel();
+        auto lynx  = wxGetApp().mainframe ? wxGetApp().mainframe->lynx_tabs() : nullptr;
+        if (panel && panel->objects_intent() && !(lynx && lynx->print_page_shown())) {
             auto model_tab = dynamic_cast<TabPrintModel*>(panel->get_current_tab());
-            if (model_tab && model_tab->has_key(opt_key))
+            if (model_tab && model_tab->has_model_config() && model_tab->has_key(opt_key))
                 return model_tab;
         }
     }

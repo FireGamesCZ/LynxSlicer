@@ -1,6 +1,7 @@
 #include "Plater.hpp"
 #include "LazyPage.hpp"
 #include "LynxLayout.hpp"
+#include "LynxSettingsTabs.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "CalibUtils.hpp"
@@ -937,6 +938,8 @@ struct Sidebar::priv
     void flush_printer_sync(bool restart = false);
 
     PlaterPresetComboBox *combo_print = nullptr;
+    StaticBox *           panel_print_preset = nullptr;
+    ScalableButton *      btn_edit_print     = nullptr;
     std::vector<PlaterPresetComboBox*> combos_filament;
     int editing_filament = -1;
     wxBoxSizer *sizer_filaments = nullptr;
@@ -3615,6 +3618,10 @@ Sidebar::Sidebar(Plater *parent)
         scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
     }
 
+    // Process preset row, labelled by the header bar above it
+    p->panel_print_preset = LynxSettingsTabs::create_print_preset_row(p->scrolled, p->combo_print, p->btn_edit_print);
+    scrolled_sizer->Add(p->panel_print_preset, 0, wxEXPAND | wxALL, FromDIP(SidebarProps::ContentMargin()));
+
     //add project content
     p->sizer_params = new wxBoxSizer(wxVERTICAL);
 
@@ -4016,7 +4023,8 @@ void Sidebar::update_presets(Preset::Type preset_type)
 
     case Preset::TYPE_PRINT:
         //wxGetApp().mainframe->m_param_panel;
-        //p->combo_print->update();
+        if (p->combo_print)
+            p->combo_print->update();
         {
         Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
         if (print_tab) {
@@ -5605,6 +5613,13 @@ void Sidebar::msw_rescale()
 
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->msw_rescale();
+    if (p->combo_print) {
+        p->combo_print->msw_rescale();
+        p->panel_print_preset->SetMinSize(FromDIP(wxSize(-1, 36)));
+        p->panel_print_preset->SetCornerRadius(FromDIP(6));
+        p->combo_print->SetMaxSize(wxSize(-1, FromDIP(30)));
+        p->btn_edit_print->msw_rescale();
+    }
 
     p->m_panel_filament_content->Layout();
     update_filaments_area_height(); // ORCA resize after combos scaled
@@ -5686,6 +5701,10 @@ void Sidebar::sys_color_changed()
         combo->sys_color_changed();
 #endif
     p->combo_printer->sys_color_changed();
+    if (p->combo_print)
+        p->combo_print->sys_color_changed();
+    if (p->btn_edit_print)
+        p->btn_edit_print->msw_rescale();
     for (PlaterPresetComboBox* combo : p->combos_filament)
         combo->sys_color_changed();
 
@@ -5736,9 +5755,9 @@ void Sidebar::jump_to_option(const std::string& opt_key, Preset::Type type, cons
     Tab* tab = get_tab_for_option(opt_key, type);
     if (!tab)
         return;
-    if (type == Preset::TYPE_PRINT && tab == wxGetApp().get_tab(type))
-        wxGetApp().params_panel()->switch_to_global();
     tab->activate_option(opt_key, category);
+    if (ParamsPanel* panel = wxGetApp().params_panel())
+        panel->reset_objects_intent();
 }
 
 void Sidebar::jump_to_option(size_t selected)
@@ -8413,9 +8432,9 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
                 }
             });
         view3D_canvas->Bind(EVT_GLCANVAS_SWITCH_TO_GLOBAL, [main_frame](SimpleEvent&) {
-                if (main_frame->m_param_panel) {
+                if (main_frame->m_param_panel)
                     main_frame->m_param_panel->switch_to_global();
-                }
+                main_frame->select_tab(TAB_ID_PRINT_SETTINGS);
             });
     }
     view3D_canvas->Bind(EVT_GLCANVAS_UPDATE_BED_SHAPE, [q](SimpleEvent&) { q->set_bed_shape(); });
@@ -11881,6 +11900,8 @@ void Plater::priv::process_validation_warning(StringObjectException const &warni
             if (!opt.empty()) {
                 if ((!is_inst && id.id) || (is_inst && parent_id.id))
 				    wxGetApp().params_panel()->switch_to_object();
+                else
+                    wxGetApp().params_panel()->switch_to_global();
                 wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
 		    }
 		    return false;

@@ -1175,7 +1175,7 @@ bool PlaterPresetComboBox::switch_to_tab(bool show_tab)
     if (tab->GetParent() == wxGetApp().params_panel())
         wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     else {
-        // The Filaments or Printers page.
+        // A settings page (Print settings, Filaments or Printers).
         wxGetApp().mainframe->select_tab(static_cast<wxPanel*>(tab->GetParent()));
         tab->OnActivate();
     }

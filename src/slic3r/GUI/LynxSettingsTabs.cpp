@@ -5,6 +5,9 @@
 #include "Notebook.hpp"
 #include "ParamsDialog.hpp" // Filamentinformation
 #include "ParamsPanel.hpp"
+#include "PresetComboBoxes.hpp"
+#include "Widgets/StaticBox.hpp"
+#include "wxExtensions.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
 #include "I18N.hpp"
@@ -13,7 +16,11 @@
 #include "libslic3r/PresetBundle.hpp"
 
 #include <wx/bookctrl.h>
+#include <wx/colour.h>
 #include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/sizer.h>
+#include <wx/window.h>
 
 namespace Slic3r { namespace GUI {
 
@@ -23,6 +30,8 @@ void LynxSettingsTabs::create(MainFrame& frame, Notebook* tabs)
     m_tabs  = tabs;
     // Built on the frame on purpose, then moved into the book: a Notebook parent would give a ParamsPanel the sidebar's
     // Process top bar, which these pages must not have.
+    m_print_panel = new ParamsPanel(&frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
+    m_print_panel->Reparent(tabs);
     m_filament_panel = new ParamsPanel(&frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
     m_filament_panel->Reparent(tabs);
     m_printer_panel = new ParamsPanel(&frame, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
@@ -31,6 +40,8 @@ void LynxSettingsTabs::create(MainFrame& frame, Notebook* tabs)
 
 void LynxSettingsTabs::add_page()
 {
+    m_print_panel->rebuild_panels();
+    m_tabs->AddPage(TAB_ID_PRINT_SETTINGS, m_print_panel, _L("Print settings"));
     m_filament_panel->rebuild_panels();
     // No icon: the teal spool would vanish on the teal selected tab.
     m_tabs->AddPage(TAB_ID_FILAMENTS, m_filament_panel, _L("Filaments"));
@@ -38,9 +49,14 @@ void LynxSettingsTabs::add_page()
     m_tabs->AddPage(TAB_ID_PRINTERS, m_printer_panel, _L("Printers"));
 }
 
+bool LynxSettingsTabs::print_page_shown() const
+{
+    return m_tabs && m_tabs->GetCurrentPage() == m_print_panel;
+}
+
 bool LynxSettingsTabs::is_settings_page(wxWindow* page) const
 {
-    return page != nullptr && (page == m_filament_panel || page == m_printer_panel);
+    return page != nullptr && (page == m_print_panel || page == m_filament_panel || page == m_printer_panel);
 }
 
 bool LynxSettingsTabs::printer_page_shown() const
@@ -55,6 +71,10 @@ void LynxSettingsTabs::on_page_changed(wxWindow* page)
     if (page == m_printer_panel) {
         m_initial_multi_bed_types = supports_multiple_bed_types();
         m_printer_panel->OnActivate();
+        return;
+    }
+    if (page == m_print_panel) {
+        m_print_panel->OnActivate();
         return;
     }
     if (Tab* tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT))
@@ -80,6 +100,8 @@ void LynxSettingsTabs::on_page_left(wxWindow* old_page)
         if (m_initial_multi_bed_types != supports_multiple_bed_types())
             wxGetApp().CallAfter([] { if (Plater* plater = wxGetApp().plater()) plater->normalize_bed_types(true); });
         wxGetApp().sidebar().finish_param_edit();
+    } else if (old_page == m_print_panel) {
+        wxGetApp().sidebar().finish_param_edit();
     } else if (old_page == m_filament_panel) {
         finish_filament_edit();
         wxGetApp().sidebar().finish_param_edit();
@@ -88,6 +110,8 @@ void LynxSettingsTabs::on_page_left(wxWindow* old_page)
 
 void LynxSettingsTabs::update_mode()
 {
+    if (m_print_panel)
+        m_print_panel->update_mode();
     if (m_filament_panel)
         m_filament_panel->update_mode();
     if (m_printer_panel)
@@ -96,10 +120,32 @@ void LynxSettingsTabs::update_mode()
 
 void LynxSettingsTabs::msw_rescale()
 {
+    m_print_panel->msw_rescale();
     m_filament_panel->msw_rescale();
     m_printer_panel->msw_rescale();
 }
 
+
+StaticBox* LynxSettingsTabs::create_print_preset_row(wxWindow* parent, PlaterPresetComboBox*& combo, ScalableButton*& edit_btn)
+{
+    auto* row = new StaticBox(parent);
+    row->SetCornerRadius(row->FromDIP(6));
+    row->SetBorderColor(wxColour("#DBDBDB"));
+    row->SetMinSize(row->FromDIP(wxSize(-1, 36)));
+    combo = new PlaterPresetComboBox(row, Preset::TYPE_PRINT);
+    combo->edit_btn->Hide(); // the row has its own edit button; the combo's own is shown outside Linux and never laid out
+    combo->SetBorderWidth(0);
+    combo->SetMaxSize(wxSize(-1, row->FromDIP(30)));
+    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(combo, 1, wxALIGN_CENTER_VERTICAL | wxALL, row->FromDIP(2));
+    // Own button: the combo's one is hidden on Linux.
+    edit_btn = new ScalableButton(row, wxID_ANY, "edit");
+    edit_btn->SetToolTip(_L("Click to edit preset"));
+    edit_btn->Bind(wxEVT_BUTTON, [combo](wxCommandEvent&) { combo->switch_to_tab(); });
+    sizer->Add(edit_btn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, row->FromDIP(6));
+    row->SetSizer(sizer);
+    return row;
+}
 
 bool LynxSettingsTabs::supports_multiple_bed_types()
 {

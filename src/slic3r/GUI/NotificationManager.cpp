@@ -1978,6 +1978,8 @@ void NotificationManager::push_validate_error_notification(StringObjectException
 			if (!opt.empty()) {
 				if (iter != objects.end())
 					wxGetApp().params_panel()->switch_to_object();
+				else
+					wxGetApp().params_panel()->switch_to_global();
 				wxGetApp().sidebar().jump_to_option(opt, Preset::TYPE_PRINT, L"");
 			}
 			else {
@@ -2044,6 +2046,8 @@ void NotificationManager::push_validate_error_notification(StringObjectException
 
 				if (opt_type == Preset::TYPE_PRINT && ((!is_inst && id.id) || (is_inst && parent_id.id))) // if object found and it's a print preset option, switch to object first
 					wxGetApp().params_panel()->switch_to_object();
+				else if (opt_type == Preset::TYPE_PRINT)
+					wxGetApp().params_panel()->switch_to_global();
 
 				wxGetApp().sidebar().jump_to_option(opt, opt_type, L"");
 			}
@@ -2612,7 +2616,11 @@ void NotificationManager::PluginMissingNotification::render_text(ImGuiWrapper& i
             // Defer the jump: jump_to_option switches the settings tab/page, which must not run
             // inside this notification's ImGui render pass. item is captured by value.
             if (!item.opt.empty())
-                wxGetApp().CallAfter([item]() { wxGetApp().sidebar().jump_to_option(item.opt, item.opt_type, L""); });
+                wxGetApp().CallAfter([item]() {
+                    if (item.opt_type == Preset::TYPE_PRINT)
+                        wxGetApp().params_panel()->switch_to_global(); // a plug-in setting is global, not an object's
+                    wxGetApp().sidebar().jump_to_option(item.opt, item.opt_type, L"");
+                });
         });
     }
 

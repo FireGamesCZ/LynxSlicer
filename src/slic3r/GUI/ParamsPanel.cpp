@@ -435,6 +435,7 @@ void ParamsPanel::create_layout()
     m_left_sizer->SetMinSize( wxSize(40 * em_unit(this), -1 ) );
 
     if (m_top_panel) {
+        m_mode_region->Show(m_tab_print != nullptr); // no Global/Objects switch when the Print tab is on its own page
         m_mode_sizer = new wxBoxSizer( wxHORIZONTAL );
         m_mode_sizer->Add(m_process_icon, 0, wxALIGN_CENTER | wxLEFT , FromDIP(SidebarProps::TitlebarMargin()));
         m_mode_sizer->Add(m_title_label , 0, wxALIGN_CENTER | wxLEFT , FromDIP(SidebarProps::ElementSpacing()));
@@ -596,7 +597,7 @@ bool ParamsPanel::SettingsPagePrebuild::build_step()
 {
     if (m_panel.m_current_tab == nullptr) {
         m_panel.select_default_tab();
-        return !built();
+        return m_panel.m_current_tab != nullptr && !built(); // no tab to build (e.g. SLA): no work
     }
     Tab* tab = dynamic_cast<Tab*>(m_panel.m_current_tab);
     return tab != nullptr && tab->page_build_step();
@@ -620,7 +621,9 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
     Tab* cur_tab = dynamic_cast<Tab *> (tab);
 
     if (cur_tab == nullptr) {
-        if (!m_mode_region->GetValue()) {
+        // Without a Print tab (it sits on its own page) the panel only holds the per-object settings.
+        const bool objects = !m_tab_print || (m_mode_region && m_mode_region->GetValue());
+        if (!objects) {
             cur_tab = (Tab*) m_tab_print;
         } else if (m_tab_print_part && ((TabPrintModel*) m_tab_print_part)->has_model_config()) {
             cur_tab = (Tab*) m_tab_print_part;
@@ -632,7 +635,7 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
             cur_tab = (Tab*)m_tab_print_plate;
         }
         Show(cur_tab != nullptr);
-        wxGetApp().sidebar().show_object_list(m_mode_region->GetValue());
+        wxGetApp().sidebar().show_object_list(objects);
         if (m_current_tab == cur_tab)
             return;
         if (cur_tab)
@@ -738,6 +741,17 @@ void ParamsPanel::msw_rescale()
     //((Button*)m_import_from_file)->Rescale();
 }
 
+bool ParamsPanel::objects_intent() const
+{
+    return m_mode_region && m_mode_region->GetValue();
+}
+
+void ParamsPanel::reset_objects_intent()
+{
+    if (m_mode_region && !m_tab_print) // only where the switch is hidden; SetValue sends no toggle event
+        m_mode_region->SetValue(false);
+}
+
 void ParamsPanel::switch_to_global()
 {
     m_mode_region->SetValue(false);
@@ -748,7 +762,7 @@ void ParamsPanel::switch_to_object(bool with_tips)
 {
     m_mode_region->SetValue(true);
     set_active_tab(nullptr);
-    if (with_tips) {
+    if (with_tips && m_tab_print) { // no switch to point at when the Print tab is on its own page
         m_highlighter.init(std::pair(m_tips_arrow, &m_tips_arror_blink), m_top_panel);
         m_highlighter.blink();
     }
