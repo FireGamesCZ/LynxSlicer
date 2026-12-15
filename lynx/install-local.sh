@@ -8,6 +8,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 src="$repo/build/package"
 dest="$HOME/.local/opt/LynxSlicer"
 [ -x "$src/orca-slicer" ] || { echo "No build in $src; run ./build_linux.sh -s first." >&2; exit 1; }
+# Replacing files under a running app breaks what it loads later (icons, profiles, the plug-in).
+if pgrep -f "^$dest/bin/orca-slicer" >/dev/null; then echo "LynxSlicer is running from $dest; close it first." >&2; exit 1; fi
 
 mkdir -p "$dest" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
 rsync -a --delete "$src/" "$dest/"
