@@ -54,9 +54,11 @@ public:
     const Preset* preset() const;
     // Called when the user picks a filament and each time the dialog opens.
     void set_on_change(std::function<void()> on_change) { m_on_change = std::move(on_change); }
+    // Rebuilds the list from the project's filaments, keeping the selection where it still exists.
+    void refresh();
+    ::ComboBox* combo() const { return m_combo; }
 
 private:
-    void refresh();
 
     wxWindow*             m_parent;
     wxBoxSizer*           m_sizer;

@@ -57,6 +57,7 @@ TEST_CASE("Suggested temperature range runs from the filament's high plus 10 dow
     CHECK(p.mode == CalibMode::Calib_Temp_Tower);
     CHECK_THAT(p.start, WithinAbs(255, 1e-9));
     CHECK_THAT(p.end, WithinAbs(195, 1e-9));
+    CHECK_THAT(p.step, WithinAbs(kCalibTempBlock, 1e-9));
 }
 
 TEST_CASE("Suggested temperature range stays within the tower's limits", "[FilamentCalibration]")

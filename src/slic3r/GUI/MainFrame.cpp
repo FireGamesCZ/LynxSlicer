@@ -53,6 +53,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include "slic3r/GUI/calib_dlg.hpp"
+#include "slic3r/GUI/FilamentCalibrationWizard.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
 #include "slic3r/GUI/Widgets/SideButton.hpp"
@@ -2973,6 +2974,7 @@ void MainFrame::on_sys_color_changed()
 
     if (DiffPresetDialog* dialog = DiffPresetDialog::if_built())
         dialog->on_sys_color_changed();
+    FilamentCalibrationWizard::sys_color_changed();
 
     // BBS
     m_tabpanel->Rescale();
@@ -3994,6 +3996,9 @@ void MainFrame::init_menubar_as_editor()
         [this](wxCommandEvent&) { run_calibration(CalibKind::VFA); }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
 
+    append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Filament calibration wizard") + dots, _L("Filament calibration wizard"),
+        [this](wxCommandEvent&) { FilamentCalibrationWizard::show(this); }, "", nullptr, []() { return true; }, this);
+
     // help
     append_menu_item(m_topbar->GetCalibMenu(), wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"), [](wxCommandEvent &)
                      { wxLaunchDefaultBrowser("https://www.orcaslicer.com/wiki/calibration_guide", wxBROWSER_NEW_WINDOW); }, "", nullptr, [this]()
@@ -4099,6 +4104,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(calib_menu, wxID_ANY, _L("VFA"), _L("VFA"),
         [this](wxCommandEvent&) { run_calibration(CalibKind::VFA); }, "", nullptr,
         [this]() {return m_plater->is_view3D_shown();; }, this);
+    append_menu_item(calib_menu, wxID_ANY, _L("Filament calibration wizard") + dots, _L("Filament calibration wizard"),
+        [this](wxCommandEvent&) { FilamentCalibrationWizard::show(this); }, "", nullptr, []() { return true; }, this);
+
     // help
     append_menu_item(calib_menu, wxID_ANY, _L("Calibration Guide"), _L("Calibration Guide"),
         [](wxCommandEvent&) { wxLaunchDefaultBrowser("https://www.orcaslicer.com/wiki/calibration_guide", wxBROWSER_NEW_WINDOW); }, "", nullptr,

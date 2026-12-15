@@ -40,6 +40,7 @@ Calib_Params suggested_params(FilamentCalibStep step, const DynamicPrintConfig& 
         p.end          = round_calib_temp(clamp_calib_temp(first_value<ConfigOptionInts>(config, "nozzle_temperature_range_low", 190)));
         p.end          = std::min(p.end, kCalibTempMax - kCalibTempBlock); // a range_low at the top still leaves room for a block
         p.start        = std::min(std::max(p.start, p.end + kCalibTempBlock), kCalibTempMax); // a degenerate range still makes a tower
+        p.step         = kCalibTempBlock; // the tower prints fixed blocks
         return p;
     }
     case FilamentCalibStep::MaxFlowrate: {
