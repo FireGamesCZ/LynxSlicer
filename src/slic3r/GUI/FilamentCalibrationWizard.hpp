@@ -3,6 +3,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -23,6 +24,8 @@
 #include "Widgets/TextInput.hpp"
 
 namespace Slic3r { namespace GUI {
+
+class Tab;
 
 // A modeless window that walks through the filament calibration steps of lynx/docs/calibration.md: a list of the
 // steps on the left and one page per step on the right, explaining the test and taking its range and its result.
@@ -46,6 +49,16 @@ private:
     void     refresh_filament();
     void     refresh_all();
     void     start_test(FilamentCalibStep step);
+    void     apply_result(FilamentCalibStep step);
+    bool     resolve_tabs(std::map<Preset::Type, Tab*>& tabs);
+    bool     restore_originals(const std::map<Preset::Type, Tab*>& tabs, const std::set<std::pair<Preset::Type, std::string>>& keep,
+                               const std::vector<std::pair<std::string, std::string>>* result);
+    void     restore_test_settings();
+    void     update_restore_button(); // also the Save buttons
+    void     relayout_page();
+    bool     has_filament_originals(const std::string& preset) const;
+    bool     other_test_in_filament_tab(const std::string& target) const;
+    void     warn_other_test_set_up();
 
     std::unique_ptr<CalibFilamentSelector> m_filament;
     Label*                                 m_filament_name{nullptr};
@@ -63,6 +76,22 @@ private:
     std::map<FilamentCalibStep, std::array<double, 3>> m_filled;
     std::map<FilamentCalibStep, Button*>               m_start_buttons;
     std::map<FilamentCalibStep, Label*>                m_ready;
+    std::map<FilamentCalibStep, std::vector<TextInput*>> m_result_inputs;
+    std::map<FilamentCalibStep, Label*>                m_results;      // what Apply wrote
+    std::map<FilamentCalibStep, Button*>               m_save_buttons;
+    // The pressure advance page: the test and the Bambu pointer, one of them shown.
+    wxPanel*                               m_pa_page{nullptr};
+    wxPanel*                               m_pa_normal{nullptr};
+    wxPanel*                               m_pa_bbl{nullptr};
+    Button*                                m_restore_button{nullptr};
+    bool                                   m_busy{false}; // Apply or Restore is running
+    // The slot and the filament preset Apply wrote each step's result to, which its Save preset saves.
+    struct Applied
+    {
+        int         slot{0};
+        std::string preset;
+    };
+    std::map<FilamentCalibStep, Applied> m_applied;
 
     // What a step's last test was started with, for step 4: the params result_values needs and the values the test
     // overwrites is kept in m_originals.
