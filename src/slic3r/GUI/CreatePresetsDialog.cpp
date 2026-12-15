@@ -2790,7 +2790,8 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
 
     m_preset_template_panel = new wxPanel(m_scrolled_preset_window);
     m_preset_template_panel->SetSize(wxSize(-1, -1));
-    m_preset_template_panel->SetBackgroundColour(PRINTER_LIST_COLOUR);
+    // Same as the Create Filament list: #EEEEEE hides the check box borders in dark mode
+    m_preset_template_panel->SetBackgroundColour(wxGetApp().dark_mode() ? *wxWHITE : PRINTER_LIST_COLOUR);
     m_preset_template_panel->SetMinSize(wxSize(FromDIP(660), -1));
     m_filament_sizer              = new wxBoxSizer(wxVERTICAL);
     wxStaticText *static_filament_preset_text = new wxStaticText(m_preset_template_panel, wxID_ANY, _L("Filament Preset Template"), wxDefaultPosition, wxDefaultSize);
