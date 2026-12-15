@@ -40,6 +40,8 @@
 #include "libslic3r/Point.hpp"
 #include <miniz.h>
 #include "slic3r/GUI/ParamsDialog.hpp"
+#include "slic3r/GUI/MainFrame.hpp"
+#include "slic3r/GUI/LynxSettingsTabs.hpp"
 #include <vector>
 #include <set>
 #include <tuple>
@@ -4797,7 +4799,7 @@ void EditFilamentPresetDialog::edit_preset()
 
     // edit preset
     m_need_edit_preset = filament_presets[m_need_edit_preset_index];
-    wxGetApp().params_dialog()->set_editing_filament_id(m_filament_id);
+    wxGetApp().mainframe->lynx_tabs()->set_editing_filament_id(m_filament_id);
 
     EndModal(wxID_EDIT);
 }

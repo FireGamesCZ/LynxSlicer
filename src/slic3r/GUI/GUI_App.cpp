@@ -9213,8 +9213,6 @@ void GUI_App::update_mode()
         mainframe->m_param_panel->update_mode();
     if (mainframe->lynx_tabs())
         mainframe->lynx_tabs()->update_mode();
-    if (mainframe->m_param_dialog)
-        mainframe->m_param_dialog->panel()->update_mode();
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->update_mode();
     if (MonitorPanel* monitor = MonitorPanel::if_built())

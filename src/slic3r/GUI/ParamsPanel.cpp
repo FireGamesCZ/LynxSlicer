@@ -583,7 +583,7 @@ void ParamsPanel::select_default_tab()
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": first time opened, set current tab to print");
     // BBS: open/close tab
     //m_current_tab = m_tab_print;
-    set_active_tab(m_tab_print ? m_tab_print : m_tab_filament);
+    set_active_tab(m_tab_print ? m_tab_print : m_tab_filament ? m_tab_filament : m_tab_printer);
 }
 
 bool ParamsPanel::SettingsPagePrebuild::built() const

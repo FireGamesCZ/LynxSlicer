@@ -916,8 +916,8 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
             for (int tried = 1; tried < count; ++tried) {
                 sel = (sel + step) % count;
                 m_tabpanel->SetSelection(size_t(sel));
-                // Filaments vetoes being left, not being entered: retrying would repeat its warning.
-                if (m_tabpanel->GetSelection() == sel || m_lynx_tabs->is_settings_page(m_tabpanel->GetCurrentPage()))
+                // A veto from leaving a settings page would repeat on every retry; only skip tabs that refuse entry.
+                if (m_tabpanel->GetSelection() == sel || m_lynx_tabs->leave_vetoed())
                     break;
             }
             // Focus the tab bar on any page but the canvases, since CHAR_HOOK gets no keys while a web page has focus
@@ -1615,6 +1615,8 @@ void MainFrame::init_tabpanel() {
         if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_HOME)
             if (WebViewPanel* home = WebViewPanel::if_built(); home && home->cloud_mode_active())
                 wxGetApp().request_subscriptions_fetch();
+        if (m_lynx_tabs && e.GetOldSelection() != wxNOT_FOUND)
+            m_lynx_tabs->on_page_left(m_tabpanel->GetPage(size_t(e.GetOldSelection())));
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
@@ -1681,15 +1683,6 @@ void MainFrame::init_tabpanel() {
             panel->SetFocus();
     });
 
-    // Leaving the Filaments tab ends the edit, as closing the settings dialog does.
-    m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGING, [this](wxBookCtrlEvent& e) {
-        e.Skip();
-        if (e.GetEventObject() != m_tabpanel || e.GetOldSelection() == wxNOT_FOUND || !m_lynx_tabs)
-            return;
-        if (!m_lynx_tabs->on_page_changing(m_tabpanel->GetPage(e.GetOldSelection())))
-            e.Veto();
-    });
-
     if (wxGetApp().is_editor()) {
         m_home_page = new LazyPage<WebViewPanel>(m_tabpanel, TAB_ID_HOME, 10);
         m_lazy_pages.push_back(m_home_page);
@@ -1705,6 +1698,16 @@ void MainFrame::init_tabpanel() {
     m_plater = new Plater(this, this);
     m_plater->SetBackgroundColour(*wxWHITE);
     m_plater->Hide();
+
+    // Leaving a settings page ends its edit, as closing the settings dialog did. Bound after the Plater:
+    // wx calls the last bound handler first, and the Plater's handler does not pass the event on.
+    m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGING, [this](wxBookCtrlEvent& e) {
+        if (e.GetEventObject() == m_tabpanel && e.GetOldSelection() != wxNOT_FOUND && m_lynx_tabs &&
+            !m_lynx_tabs->on_page_changing(m_tabpanel->GetPage(e.GetOldSelection())))
+            e.Veto();
+        else
+            e.Skip();
+    });
 
     wxGetApp().plater_ = m_plater;
 
@@ -1789,7 +1792,7 @@ void MainFrame::show_device(bool should_use_native) {
                 m_tabpanel->RemovePage(idx);
             }
             m_monitor_page->Show(false);
-            m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_FILAMENTS, TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_monitor_page,
+            m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PRINTERS, TAB_ID_FILAMENTS, TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_monitor_page,
                                    _L("Device"), "tab_monitor_active");
         }
 
@@ -1831,7 +1834,7 @@ void MainFrame::show_device(bool should_use_native) {
 
         // Insert monitor page
         m_monitor_page->Show(false);
-        m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_FILAMENTS, TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_monitor_page,
+        m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PRINTERS, TAB_ID_FILAMENTS, TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_monitor_page,
                                _L("Device"), "tab_monitor_active");
 
         if (wxGetApp().is_enable_multi_machine()) {
@@ -1868,7 +1871,7 @@ void MainFrame::show_device(bool should_use_native) {
             m_tabpanel->RemovePage(idx);
         }
         m_printer_view_page->Show(false);
-        m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_FILAMENTS, TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_printer_view_page,
+        m_tabpanel->InsertPage(m_tabpanel->PositionAfter({TAB_ID_PRINTERS, TAB_ID_FILAMENTS, TAB_ID_PREVIEW}), TAB_ID_MONITOR, m_printer_view_page,
                                _L("Device"), "tab_monitor_active");
     }
     fit_tab_labels(); // ORCA on printer change
@@ -2005,7 +2008,6 @@ void MainFrame::create_preset_tabs()
 
     //BBS: GUI refactor
     //m_param_panel = new ParamsPanel(m_tabpanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
-    m_param_dialog = new ParamsDialog(m_plater);
     m_lynx_tabs = std::make_unique<LynxSettingsTabs>();
     m_lynx_tabs->create(*this, m_tabpanel);
 
@@ -2018,10 +2020,9 @@ void MainFrame::create_preset_tabs()
     /* BBS work around to avoid appearance bug */
     //add_created_tab(new TabSLAPrint(m_param_panel));
     //add_created_tab(new TabSLAMaterial(m_param_panel));
-    add_created_tab(new TabPrinter(m_param_dialog->panel()), "printer");
+    add_created_tab(new TabPrinter(m_lynx_tabs->printer_panel()), "printer");
 
     m_param_panel->rebuild_panels();
-    m_param_dialog->panel()->rebuild_panels();
     m_lynx_tabs->add_page();
     //m_tabpanel->AddPage(m_param_panel, "Parameters", "notebook_presets_active");
     //m_tabpanel->InsertPage(tpSettings, m_param_panel, _L("Parameters"), std::string("cog"));
@@ -2047,7 +2048,7 @@ bool MainFrame::is_active_and_shown_tab(wxPanel* panel)
     if (panel == m_param_panel)
         panel = m_plater;
     else if (!m_lynx_tabs || !m_lynx_tabs->is_settings_page(panel))
-        return m_param_dialog->IsShown();
+        return m_param_dialog && m_param_dialog->IsShown();
 
     if (m_tabpanel->GetCurrentPage() != panel)
         return false;
@@ -4483,9 +4484,6 @@ void MainFrame::select_tab(wxPanel* panel)
         return;
     if (panel == m_param_panel) {
         panel = m_plater;
-    } else if (dynamic_cast<ParamsPanel*>(panel) && m_tabpanel->FindPage(panel) == wxNOT_FOUND) {
-        wxGetApp().params_dialog()->Popup();
-        return;
     }
     // Not panel->GetName(): Prepare and Preview share the single m_plater window, so the
     // window has no one correct name. The slot -> id lookup is the only correct resolution.

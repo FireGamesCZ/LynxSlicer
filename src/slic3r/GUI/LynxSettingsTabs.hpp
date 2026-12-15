@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <utility>
+
 class wxWindow;
 class Notebook;
 
@@ -8,7 +11,7 @@ namespace Slic3r { namespace GUI {
 class MainFrame;
 class ParamsPanel;
 
-// The settings pages hosted as main-window tabs: for now the Filaments page, which hosts TabFilament.
+// The settings pages hosted as main-window tabs: for now the Filaments and Printers pages, which host TabFilament and TabPrinter.
 class LynxSettingsTabs
 {
 public:
@@ -17,23 +20,37 @@ public:
     void add_page();
 
     ParamsPanel* filament_panel() const { return m_filament_panel; }
+    ParamsPanel* printer_panel() const { return m_printer_panel; }
+    bool         printer_page_shown() const;
     bool         is_settings_page(wxWindow* page) const;
 
     // The tab book switched to `page`: starts the edit when it is a settings page.
     void on_page_changed(wxWindow* page);
     // The tab book is leaving `old_page`: false when the leave is vetoed.
     bool on_page_changing(wxWindow* old_page);
+    // The tab book has left `old_page` (the switch was not vetoed).
+    void on_page_left(wxWindow* old_page);
+    // The last on_page_changing vetoed leaving a settings page (not a veto by the page being entered).
+    bool leave_vetoed() const { return m_leave_vetoed; }
 
     void update_mode();
     void msw_rescale();
     void sys_color_changed() { msw_rescale(); }
 
     void finish_filament_edit();
+    void set_editing_filament_id(std::string id) { m_editing_filament_id = std::move(id); }
+
+    static bool supports_multiple_bed_types();
 
 private:
     MainFrame*   m_frame{nullptr};
     Notebook*    m_tabs{nullptr};
     ParamsPanel* m_filament_panel{nullptr};
+    ParamsPanel* m_printer_panel{nullptr};
+    // The multi-bed-type capability when the Printers page was entered; a change is normalised on leaving.
+    bool         m_initial_multi_bed_types{false};
+    bool         m_leave_vetoed{false};
+    std::string  m_editing_filament_id;
 };
 
 }} // namespace Slic3r::GUI

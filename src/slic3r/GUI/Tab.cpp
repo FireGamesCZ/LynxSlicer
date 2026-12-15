@@ -100,6 +100,7 @@
 #include "PartPlate.hpp"
 #include "ParamsDialog.hpp"
 #include "MainFrame.hpp"
+#include "LynxSettingsTabs.hpp"
 #include "format.hpp"
 #include "UnsavedChangesDialog.hpp"
 #include "SavePresetDialog.hpp"
@@ -8314,12 +8315,12 @@ bool Tab::select_preset(
         }
         load_current_preset();
 
-        // Wait for the settings dialog to close; its edits are still provisional.
+        // Wait for the Printers page to be left; its edits are still provisional.
         if (printer_tab && is_selected) {
             Plater *plater = wxGetApp().plater();
-            ParamsDialog *dialog = wxGetApp().params_dialog();
+            LynxSettingsTabs *lynx_tabs = wxGetApp().mainframe ? wxGetApp().mainframe->lynx_tabs() : nullptr;
             if (plater && !plater->is_loading_project() &&
-                (!dialog || !dialog->IsShown()))
+                !(lynx_tabs && lynx_tabs->printer_page_shown()))
                 plater->normalize_bed_types(false);
         }
 
