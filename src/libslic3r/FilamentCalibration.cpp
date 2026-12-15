@@ -50,8 +50,11 @@ Calib_Params suggested_params(FilamentCalibStep step, const DynamicPrintConfig& 
     }
     case FilamentCalibStep::PressureAdvance: {
         const bool bowden = first_value<ConfigOptionEnumsGeneric>(config, "extruder_type", etDirectDrive) == etBowden;
-        Calib_Params p = calib_default_params(CalibMode::Calib_PA_Pattern, config, bowden);
-        if (!bowden)
+        const auto* belt  = config.option<ConfigOptionBool>("belt_printer");
+        // A belt printer takes only the tower (check_calib_params).
+        const bool tower  = belt != nullptr && belt->value;
+        Calib_Params p = calib_default_params(tower ? CalibMode::Calib_PA_Tower : CalibMode::Calib_PA_Pattern, config, bowden);
+        if (!bowden && !tower)
             p.end = 0.06; // the pattern's own default is 0.08
         return p;
     }
@@ -99,7 +102,8 @@ std::vector<std::pair<std::string, std::string>> result_values(FilamentCalibStep
     case FilamentCalibStep::PressureAdvance: {
         const bool pa_test = used.mode == CalibMode::Calib_PA_Tower || used.mode == CalibMode::Calib_PA_Line || used.mode == CalibMode::Calib_PA_Pattern;
         // The pattern prints ceil((end - start) / step + 1) lines (CalibPressureAdvancePattern::get_num_patterns), the last may pass `end`.
-        const double last = used.step > 0 ? used.start + (std::ceil((used.end - used.start) / used.step + 1) - 1) * used.step : used.end;
+        // The tower interpolates start..end.
+        const double last = used.mode == CalibMode::Calib_PA_Tower ? used.end : used.step > 0 ? used.start + (std::ceil((used.end - used.start) / used.step + 1) - 1) * used.step : used.end;
         if (in[0] < 0 || (pa_test && !in_used(in[0], std::max(last, used.end))))
             return {};
         return {{"enable_pressure_advance", "1"}, {"pressure_advance", num(in[0])}};
@@ -145,8 +149,8 @@ CalibSideEffectKeys test_side_effect_keys(FilamentCalibStep step)
         return {{"overhang_reverse", "precise_z_height", "wipe_inward", "retract_after_outer_wall", "outer_wall_acceleration", "print_sequence",
                  "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "top_surface_jerk", "infill_jerk", "travel_jerk", "default_junction_deviation",
                  "initial_layer_speed", "line_width", "initial_layer_line_width", "skirt_loops", "wall_loops", "brim_type", "enable_wrapping_detection",
-                 "outer_wall_speed"},
-                {"filament_retract_when_changing_layer", "filament_wipe"},
+                 "outer_wall_speed", "inner_wall_speed", "max_volumetric_extrusion_rate_slope"},
+                {"filament_retract_when_changing_layer", "filament_wipe", "slow_down_layer_time"},
                 {"resonance_avoidance", "wipe", "retract_when_changing_layer"}};
     case FilamentCalibStep::Retraction:
         return {{"enable_wrapping_detection", "wipe_inward", "retract_after_outer_wall", "initial_layer_print_height", "skirt_loops"},

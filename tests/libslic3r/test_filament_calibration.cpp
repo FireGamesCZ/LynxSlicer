@@ -101,6 +101,15 @@ TEST_CASE("Suggested ranges of the other tests follow the calibration procedure"
     CHECK_THAT(pa.step, WithinAbs(0.005, 1e-9));
     CHECK(suggested_params(FilamentCalibStep::PressureAdvance, bowden).end > 0.5);
 
+    // A belt printer takes only the tower, which prints start..end whatever the step.
+    const auto belt = config_with({{"belt_printer", "1"}});
+    const auto tower = suggested_params(FilamentCalibStep::PressureAdvance, belt);
+    CHECK(tower.mode == CalibMode::Calib_PA_Tower);
+    CHECK(check_calib_params(tower, belt) == CalibParamsError::None);
+    CHECK(check_calib_params(pa, belt) == CalibParamsError::BeltMethod);
+    CHECK(!result_values(FilamentCalibStep::PressureAdvance, {tower.end}, tower, belt).empty());
+    CHECK(result_values(FilamentCalibStep::PressureAdvance, {tower.end + 0.01}, tower, belt).empty());
+
     const auto retraction = suggested_params(FilamentCalibStep::Retraction, direct);
     CHECK_THAT(retraction.start, WithinAbs(0.2, 1e-9));
     CHECK_THAT(retraction.end, WithinAbs(1.2, 1e-9));
@@ -217,6 +226,8 @@ TEST_CASE("Steps that start an Orca test list the settings it changes", "[Filame
         {Step::MaxFlowrate, "skirt_loops", "filament_max_volumetric_speed", "max_layer_height"},
         {Step::FlowRatio, "layer_height", "", "resonance_avoidance"},
         {Step::PressureAdvance, "skirt_loops", "filament_wipe", "wipe"},
+        {Step::PressureAdvance, "max_volumetric_extrusion_rate_slope", "slow_down_layer_time", "wipe"},
+        {Step::PressureAdvance, "inner_wall_speed", "slow_down_layer_time", "wipe"},
         {Step::Retraction, "skirt_loops", "", "use_firmware_retraction"},
     }));
     const auto keys = test_side_effect_keys(step);

@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
+#include <tuple>
+#include <utility>
 #include <string>
 #include <wx/sizer.h>
 #include <wx/valtext.h>
@@ -10,9 +13,14 @@
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
+#include "MsgDialog.hpp"
+#include "Plater.hpp"
 #include "format.hpp"
+#include "Operations/Outcome.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/calib.hpp"
 #include "Widgets/StateColor.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -112,6 +120,16 @@ DynamicPrintConfig params_config(const Preset* filament)
     if (filament != nullptr)
         config.apply(filament->config);
     return config;
+}
+
+// The current values of `keys` in `config`, serialized; a key the config lacks is left out.
+std::map<std::string, std::string> snapshot_keys(const DynamicPrintConfig& config, const std::vector<std::string>& keys)
+{
+    std::map<std::string, std::string> values;
+    for (const std::string& key : keys)
+        if (config.has(key))
+            values[key] = config.opt_serialize(key);
+    return values;
 }
 
 } // namespace
@@ -220,9 +238,17 @@ wxPanel* FilamentCalibrationWizard::create_page(FilamentCalibStep step)
     }
     if (has_test) {
         auto* start = new Button(page, _L("Start test"));
-        start->Enable(false);
+        start->Bind(wxEVT_BUTTON, [this, step](wxCommandEvent&) { start_test(step); });
         m_page_buttons.push_back(start);
-        sizer->Add(start, 0, wxBOTTOM, FromDIP(12));
+        m_start_buttons[step] = start;
+        sizer->Add(start, 0, wxBOTTOM, FromDIP(8));
+
+        auto* ready = new Label(page, _L("The test is ready on the Prepare tab. Slice and print it, then read the result off the print as described above."));
+        ready->Wrap(FromDIP(440));
+        ready->Hide();
+        m_texts.push_back(ready);
+        m_ready[step] = ready;
+        sizer->Add(ready, 0, wxBOTTOM, FromDIP(12));
     }
 
     const auto inputs = result_inputs(step);
@@ -266,6 +292,7 @@ void FilamentCalibrationWizard::select_step(size_t index)
         m_step_buttons[i]->SetStyle(i == m_current ? ButtonStyle::Confirm : ButtonStyle::Regular, ButtonType::Choice);
     m_buttons->GetRETURN()->Enable(m_current > 0);
     m_buttons->GetNEXT()->Enable(m_current + 1 < std::size(k_steps));
+    m_book->GetPage(m_current)->Layout(); // only the current page is laid out; labels hidden elsewhere leave a gap
 }
 
 // Shows the calibrated filament preset and fills the test ranges with the values suggested for it.
@@ -275,6 +302,24 @@ void FilamentCalibrationWizard::refresh_filament()
     m_filament_name->SetLabel(
         // TRN %1% is the name of a filament preset.
         format_wxstr(_L("Calibrating filament preset: %1%"), preset != nullptr ? from_u8(preset->label(false)) : wxString()));
+
+    for (auto& [step, button] : m_start_buttons)
+        // The Flow dynamics page of a Bambu printer replaces the pressure advance test.
+        button->Enable(preset != nullptr && !(step == FilamentCalibStep::PressureAdvance && wxGetApp().preset_bundle->is_bbl_vendor()));
+
+    // A test started for another preset or slot is not the one that will print with this filament.
+    const std::string printer_name = wxGetApp().preset_bundle->printers.get_edited_preset().name;
+    bool              hid          = false;
+    for (const auto& [step, run] : m_runs)
+        if (m_ready.at(step)->IsShown() &&
+            (preset == nullptr || run.filament_preset != preset->name || run.slot != m_filament->filament_id() || run.printer_preset != printer_name)) {
+            m_ready.at(step)->Hide();
+            hid = true;
+        }
+    if (hid) {
+        m_book->GetPage(m_current)->Layout();
+        GetSizer()->SetSizeHints(this);
+    }
 
     // Typed values stay while a step's suggestion is unchanged.
     // FromDouble and ToDouble use the user's locale, like the calibration dialogs, so ToDouble reads the fields back.
@@ -291,6 +336,96 @@ void FilamentCalibrationWizard::refresh_filament()
         if (fields[2] != nullptr)
             fields[2]->GetTextCtrl()->SetValue(wxString::FromDouble(params.step));
     }
+}
+
+// Starts Orca's test for the step with the range typed on its page and remembers what step 4 needs to restore and apply.
+void FilamentCalibrationWizard::start_test(FilamentCalibStep step)
+{
+    PresetBundle& bundle = *wxGetApp().preset_bundle;
+    const Preset* preset = m_filament->preset();
+    if (preset == nullptr)
+        return;
+
+    Calib_Params params = suggested_params(step, params_config(preset));
+    if (step == FilamentCalibStep::FlowRatio)
+        params.mode = CalibMode::Calib_Flow_Rate; // YOLO takes no range
+    else {
+        const auto& fields = m_ranges.at(step);
+        bool        ok     = fields[0]->GetTextCtrl()->GetValue().ToDouble(&params.start);
+        ok                 = ok && fields[1]->GetTextCtrl()->GetValue().ToDouble(&params.end);
+        if (fields[2] != nullptr)
+            ok = ok && fields[2]->GetTextCtrl()->GetValue().ToDouble(&params.step);
+        if (!ok || check_calib_params(params, bundle.printers.get_edited_preset().config) != CalibParamsError::None) {
+            MessageDialog msg_dlg(this, _L("The range is not valid for this test. Check the start, end and step values."), wxEmptyString,
+                                  wxICON_WARNING | wxOK);
+            msg_dlg.ShowModal();
+            return;
+        }
+    }
+    m_filament->apply_to(params);
+
+    // Ask about the unsaved project and modified presets first, every time; the test itself then starts without prompts.
+    // Prompts::Skip leaves the edited presets as the prompt left them.
+    Plater* plater = wxGetApp().plater();
+    if (plater->new_project(Ops::Prompts::Ask, false, wxString()) == wxID_CANCEL)
+        return;
+
+    // After the prompt, so edits it discarded or saved are not recorded; the presets may have been reloaded, so fetch them again.
+    preset = m_filament->preset();
+    if (preset == nullptr)
+        return;
+    m_filament->apply_to(params); // the prompt may have changed the project's filaments
+    const CalibSideEffectKeys keys = test_side_effect_keys(step);
+    TestRun                   run;
+    run.params          = params;
+    run.slot            = params.filament_id;
+    run.filament_preset = preset->name;
+    run.printer_preset  = bundle.printers.get_edited_preset().name;
+
+    // The new project replaced every earlier test model; their runs stay for step 4.
+    for (auto& [other, label] : m_ready)
+        label->Hide();
+
+    std::map<std::tuple<Preset::Type, std::string, std::string>, std::string> before;
+    const auto take = [&before](Preset::Type type, const Preset& source, const std::vector<std::string>& names) {
+        for (const auto& [key, value] : snapshot_keys(source.config, names))
+            before.emplace(std::make_tuple(type, source.name, key), value);
+    };
+    take(Preset::TYPE_PRINT, bundle.prints.get_edited_preset(), keys.print);
+    take(Preset::TYPE_FILAMENT, *preset, keys.filament);
+    take(Preset::TYPE_PRINTER, bundle.printers.get_edited_preset(), keys.printer);
+
+    const Ops::Prompts prompts = Ops::Prompts::Skip;
+    switch (step) {
+    case FilamentCalibStep::Temperature: plater->calib_temp(params, prompts); break;
+    case FilamentCalibStep::MaxFlowrate: plater->calib_max_vol_speed(params, prompts); break;
+    case FilamentCalibStep::FlowRatio:
+        plater->calib_flowrate(true, 1, ipArchimedeanChords, params.filament_id, params.extruder_id, prompts);
+        break;
+    case FilamentCalibStep::PressureAdvance: plater->calib_pa(params, prompts); break;
+    case FilamentCalibStep::Retraction: plater->calib_retraction(params, prompts); break;
+    default: return;
+    }
+
+    // A calib_* may write preset keys before an early return, so the snapshot is merged either way. A key already recorded
+    // and not restored yet keeps its first value, the true original.
+    m_originals.insert(before.begin(), before.end());
+
+    // The calib_* return nothing and leave early on a refusal, a missing asset or a filament they cannot select. The prompt
+    // above emptied the project, so a model in it is the test.
+    if (plater->model().objects.empty()) {
+        m_runs.erase(step);
+        m_book->GetPage(m_current)->Layout();
+        GetSizer()->SetSizeHints(this);
+        MessageDialog msg_dlg(this, _L("The test was not created, and the plate is now an empty new project."), wxEmptyString,
+                              wxICON_WARNING | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+    m_runs[step] = std::move(run);
+    m_ready.at(step)->Show();
+    m_book->GetPage(m_current)->Layout();
+    GetSizer()->SetSizeHints(this);
 }
 
 void FilamentCalibrationWizard::sys_color_changed()
