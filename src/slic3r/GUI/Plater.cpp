@@ -8229,7 +8229,8 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     update();
 
     // Orca: Make sidebar dockable
-    m_aui_mgr.AddPane(sidebar, AuiMgr::sidebar_pane_info());
+    m_aui_mgr.AddPane(sidebar, AuiMgr::sidebar_pane_info().Right().Layer(1)); // LynxSlicer: settings panel on the right, as in PrusaSlicer;
+    // its own outer layer, so other right-docked panes (UV editor, agent activity, plug-ins) get a column of their own
 
     // The UV editor pane is added by make_uv_editor().
     // Closing the pane with its own X has to reach the gizmo, or its next update would simply show the pane again.
@@ -8294,6 +8295,10 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
             sidebar_layout.is_collapsed = !sidebar.IsShown();
         }
+        // LynxSlicer: dock a sidebar saved on the left or floating on the right, until a layout is saved with it;
+        // later moves by the user are kept. The flag is set where the layout is saved.
+        if (!cfg->has("lynx_sidebar_right"))
+            sidebar.Dock().Right().Layer(1).Row(0);
 
         // Keep tracking the current sidebar size, by storing it using `best_size`, which will be stored
         // in the config and re-applied when the app is opened again.
@@ -11492,6 +11497,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         keep("uv_editor", uv_editor.built());
         keep("run_script", m_aui_mgr.GetPane("run_script").IsOk());
         wxGetApp().app_config->set("window_layout", layout.utf8_string());
+        wxGetApp().app_config->set("lynx_sidebar_right", "1"); // the layout on disk now has the sidebar where the user left it
     }
 }
 
