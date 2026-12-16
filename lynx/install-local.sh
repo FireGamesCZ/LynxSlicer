@@ -7,7 +7,11 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 src="$repo/build/package"
 dest="$HOME/.local/opt/LynxSlicer"
-[ -x "$src/orca-slicer" ] || { echo "No build in $src; run ./build_linux.sh -s first." >&2; exit 1; }
+[ -x "$repo/build/src/Release/orca-slicer" ] || { echo "No build; run ./build_linux.sh -s first." >&2; exit 1; }
+# Repackage: `cmake --build` updates only build/src/Release, and build/package is what gets copied.
+(cd "$repo/build" && ./src/build_linux_image.sh -R Release >/dev/null)
+[ "$src/bin/orca-slicer" -nt "$repo/build/src/Release/orca-slicer" ] || cmp -s "$src/bin/orca-slicer" "$repo/build/src/Release/orca-slicer" \
+    || { echo "$src is older than the build; packaging failed." >&2; exit 1; }
 # Replacing files under a running app breaks what it loads later (icons, profiles, the plug-in).
 if pgrep -f "^$dest/bin/orca-slicer" >/dev/null; then echo "LynxSlicer is running from $dest; close it first." >&2; exit 1; fi
 
