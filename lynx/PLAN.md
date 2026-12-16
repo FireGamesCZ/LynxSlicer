@@ -37,35 +37,25 @@ PrusaSlicer 3.0 (alpha) was ruled out: its UI is rewritten with a different layo
 ## 3. What "PrusaSlicer look and settings" means here
 
 **Layout.** OrcaSlicer still has the PrusaSlicer tab classes (`TabPrint`, `TabFilament`,
-`TabPrinter`) and the Simple / Advanced / Expert switch. Today the print settings are
-the left sidebar, and filament and printer settings open in a dialog (`ParamsDialog`)
-that blocks the rest of the window. A `Tab` draws into a `ParamsPanel`, so PrusaSlicer's
-tab code cannot be taken over as it is. Target, to be confirmed on the first prototype:
+`TabPrinter`) and the Simple / Advanced / Expert switch. Upstream puts the print settings
+in the left sidebar and filament and printer settings in a dialog (`ParamsDialog`) that
+blocks the rest of the window. Built (design in [docs/HLSD/lynx-layout.md](docs/HLSD/lynx-layout.md)):
 
-- top tabs: Plater, Print Settings, Filaments, Printers, Device, Spools
-- right panel with preset selectors and the object list
-- 3D / Preview switch at the bottom
-- Simple / Advanced / Expert mode switch
+- top tabs: Home, Prepare (3D and Preview in one tab, switched by a 3D | Preview switch in
+  the top bar), Print settings, Filaments, Printers, Device, Project, Calibration
+- the three settings pages are owned by `LynxSettingsTabs`; `ParamsDialog` is kept as
+  upstream and never constructed
+- sidebar on the right: preset selectors, a process preset row, the object list with
+  per-object settings only (no Global / Objects switch)
+- Simple / Advanced / Expert switch: where Orca has it (sidebar Process header, each settings page's header)
+- not done: the tree-left / page-right arrangement inside the tabs
 
 Same arrangement, not pixel-identical: Orca has its own widgets and icons.
 
-Estimate from reading the code, before any build (one experienced developer):
-
-| Part | Days |
-|---|---|
-| Prototype: Filaments as a top-level tab | 1–2 |
-| Printers tab | 1 |
-| Print Settings tab, split from the per-object settings | 5–8 |
-| Right panel with presets and object list only | 3–5 |
-| Remove `ParamsDialog`, reroute everything that opens it | 2–3 |
-| Plater tab merging Prepare and Preview | 3–5 |
-| Tree-left / page-right inside the tabs (optional) | 4–8 |
-| Mode switch in the top bar | 0.5–1 |
-| Testing on Linux, Windows, macOS | 3–5 |
-
-Hard parts: per-object settings live under the process panel's Global / Objects switch
-(PrusaSlicer has them in the object list), and the dialog's close handler does real work
-(temperature check, which filament slot an edit applies to) that needs a new home.
+Hard parts met: per-object settings lived under the process panel's Global / Objects
+switch (they stay in the sidebar under the object list), and the dialog's close handler did
+real work (temperature check, which filament slot an edit applies to, bed-type
+normalisation) that now lives in `LynxSettingsTabs`.
 
 **Settings.** See [docs/settings-map.md](docs/settings-map.md). Of 563 PrusaSlicer 2.9.7
 keys:
