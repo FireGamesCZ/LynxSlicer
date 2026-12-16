@@ -7,6 +7,7 @@
 #include "ParamsPanel.hpp"
 #include "PresetComboBoxes.hpp"
 #include "Widgets/StaticBox.hpp"
+#include "Widgets/SwitchButton.hpp"
 #include "wxExtensions.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
@@ -19,6 +20,8 @@
 #include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include <wx/tglbtn.h>
 #include <wx/sizer.h>
 #include <wx/window.h>
 
@@ -108,6 +111,71 @@ void LynxSettingsTabs::on_page_left(wxWindow* old_page)
     }
 }
 
+// The colour of the tab bar (ButtonsListCtrl), which the switch is reparented into.
+static wxColour tab_bar_colour()
+{
+#ifdef __APPLE__
+    return wxColour("#3B4446");
+#else
+    return wxColour("#2D2D30");
+#endif
+}
+
+wxWindow* LynxSettingsTabs::create_view_switch(MainFrame& frame, wxWindow* parent)
+{
+    m_view_panel = new wxPanel(parent);
+    m_view_panel->SetBackgroundColour(tab_bar_colour());
+    m_view_panel->Hide(); // on_view_changed shows it on Prepare and Preview
+    m_view_switch = new SwitchButton(m_view_panel);
+    m_view_switch->SetMaxSize({parent->FromDIP(120), -1}); // Rescale() needs a width limit
+    // TRN 3D view of the plate, as opposed to the sliced preview
+    m_view_switch->SetLabels(_L("3D"), _L("Preview")); // left (off) is the 3D view
+    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(m_view_switch, 0, wxALIGN_CENTER_VERTICAL);
+    m_view_panel->SetSizerAndFit(sizer);
+    // Goes through the tab bar's own click event, so leaving a G-code-only project asks as the Prepare button does.
+    m_view_switch->Bind(wxEVT_TOGGLEBUTTON, [this, &frame](wxCommandEvent& e) {
+        if (!m_tabs)
+            return;
+        e.Skip(); // SwitchButton's own handler redraws the bitmap
+        wxCommandEvent evt(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED);
+        evt.SetId(m_tabs->FindPageByName(e.IsChecked() ? TAB_ID_PREVIEW : TAB_ID_PREPARE));
+        wxPostEvent(m_tabs, evt);
+        // A refused switch leaves the page as it was; put the switch back.
+        frame.CallAfter([this] { if (m_tabs) on_view_changed(m_tabs->GetSelectedPageName()); });
+    });
+    return m_view_panel;
+}
+
+void LynxSettingsTabs::hide_preview_button()
+{
+    const int preview = m_tabs->FindPageByName(TAB_ID_PREVIEW);
+    if (preview != wxNOT_FOUND)
+        m_tabs->GetBtnsListCtrl()->GetBtnsSizer()->Hide(size_t(preview));
+}
+
+void LynxSettingsTabs::on_view_changed(const wxString& page)
+{
+    const bool on_preview = page == TAB_ID_PREVIEW;
+    const bool shown      = on_preview || page == TAB_ID_PREPARE;
+    if (m_view_switch) {
+        m_view_switch->SetValue(on_preview);
+        if (m_view_panel->IsShown() != shown) {
+            m_view_panel->Show(shown);
+            m_view_panel->GetParent()->Layout();
+            m_frame->fit_tab_labels();
+        }
+    }
+    if (!on_preview)
+        return;
+    // The book highlights the Preview button after this event; the hidden one must not leave the tab bar looking unselected.
+    m_frame->CallAfter([this] {
+        const int prepare = m_tabs->FindPageByName(TAB_ID_PREPARE);
+        if (m_tabs->GetSelectedPageName() == TAB_ID_PREVIEW && prepare != wxNOT_FOUND)
+            m_tabs->GetBtnsListCtrl()->SetSelection(prepare);
+    });
+}
+
 void LynxSettingsTabs::update_mode()
 {
     if (m_print_panel)
@@ -123,6 +191,12 @@ void LynxSettingsTabs::msw_rescale()
     m_print_panel->msw_rescale();
     m_filament_panel->msw_rescale();
     m_printer_panel->msw_rescale();
+    if (m_view_switch) {
+        m_view_panel->SetBackgroundColour(tab_bar_colour());
+        m_view_switch->SetMaxSize({m_view_panel->FromDIP(120), -1});
+        m_view_switch->Rescale();
+        m_view_panel->GetSizer()->Fit(m_view_panel);
+    }
 }
 
 

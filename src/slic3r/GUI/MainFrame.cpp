@@ -915,6 +915,8 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
             // Skip a tab that vetoes the switch, such as Device without the network plug-in
             for (int tried = 1; tried < count; ++tried) {
                 sel = (sel + step) % count;
+                if (!m_tabpanel->GetBtnsListCtrl()->GetBtnsSizer()->IsShown(size_t(sel)))
+                    continue; // a hidden tab (Preview, reached through Prepare's switch) is not a stop
                 m_tabpanel->SetSelection(size_t(sel));
                 // A veto from leaving a settings page would repeat on every retry; only skip tabs that refuse entry.
                 if (m_tabpanel->GetSelection() == sel || m_lynx_tabs->leave_vetoed())
@@ -1319,6 +1321,7 @@ void MainFrame::update_layout()
 #endif
         m_tabpanel->InsertPage(prepare_pos, TAB_ID_PREPARE, m_plater, _L("Prepare"), "tab_3d_active");
         m_tabpanel->InsertPage(prepare_pos + 1, TAB_ID_PREVIEW, m_plater, _L("Preview"), "tab_preview_active");
+        m_lynx_tabs->hide_preview_button(); // Prepare's button and the 3D | Preview switch stand for both
         m_main_sizer->Add(m_tabpanel, 1, wxEXPAND | wxTOP, 0);
 
         m_tabpanel->Bind(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED, [this](wxCommandEvent& evt)
@@ -1579,6 +1582,7 @@ DesignPanel* MainFrame::shown_design_panel() const
 #endif
 
 void MainFrame::init_tabpanel() {
+    m_lynx_tabs = std::make_unique<LynxSettingsTabs>(); // before the side tools, which hold its 3D | Preview switch
     // wxNB_NOPAGETHEME: Disable Windows Vista theme for the Notebook background. The theme performance is terrible on
     // Windows 10 with multiple high resolution displays connected.
     // BBS
@@ -1618,6 +1622,8 @@ void MainFrame::init_tabpanel() {
         if (m_lynx_tabs && e.GetOldSelection() != wxNOT_FOUND)
             m_lynx_tabs->on_page_left(m_tabpanel->GetPage(size_t(e.GetOldSelection())));
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
+        if (m_lynx_tabs)
+            m_lynx_tabs->on_view_changed(m_last_selected_tab);
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
                 wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_3D));
@@ -1903,11 +1909,15 @@ void MainFrame::fit_tab_labels()
 
     // The side tools start at the REC pill while it shows, else at the slice button's dropdown.
     const wxWindow* side = m_slice_option_btn;
+    if (const wxWindow* view_switch = m_lynx_tabs->view_switch(); view_switch && view_switch->IsShown())
+        side = view_switch;
     if (m_recording->IsShown())
         side = m_recording;
 
     // Compact (last to first)
     for (size_t i = count - 1; i >= 1; --i) {
+        if (!sizer->IsShown(i)) // the Preview button is hidden: Prepare stands for it
+            continue;
         int right = ScreenToClient(side->ClientToScreen({})).x;
         int left  = sizer->GetSize().GetWidth();
         // The overflow button sits between the tab buttons and the side tools, so it is not free space.
@@ -2008,7 +2018,6 @@ void MainFrame::create_preset_tabs()
 
     //BBS: GUI refactor
     //m_param_panel = new ParamsPanel(m_tabpanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBK_LEFT | wxTAB_TRAVERSAL);
-    m_lynx_tabs = std::make_unique<LynxSettingsTabs>();
     m_lynx_tabs->create(*this, m_tabpanel);
 
     add_created_tab(new TabPrint(m_lynx_tabs->print_panel()), "cog");
@@ -2457,6 +2466,7 @@ wxBoxSizer* MainFrame::create_side_tools()
     m_recording = new RecordingIndicator(this);
     m_recording->Hide();
     sizer->Add(m_recording, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
+    sizer->Add(m_lynx_tabs->create_view_switch(*this, this), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
     sizer->Add(slice_panel);
     sizer->Add(FromDIP(15), 0, 0, 0, 0);
     sizer->Add(print_panel);
@@ -4502,6 +4512,12 @@ void MainFrame::select_tab(wxPanel* panel)
 void MainFrame::select_prepare_for_gl_init()
 {
     m_tabpanel->ChangeSelection(m_tabpanel->FindPageByName(TAB_ID_PREPARE));
+    m_lynx_tabs->on_view_changed(TAB_ID_PREPARE); // no page-changed event came
+}
+
+void MainFrame::sync_view_switch()
+{
+    m_lynx_tabs->on_view_changed(m_tabpanel->GetSelectedPageName());
 }
 
 // The book shows its first page as it is inserted, while the frame is hidden and nothing

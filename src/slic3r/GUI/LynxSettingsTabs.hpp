@@ -3,10 +3,13 @@
 #include <string>
 #include <utility>
 
+#include <wx/string.h>
+
 class wxWindow;
 class Notebook;
 class StaticBox;
 class ScalableButton;
+class SwitchButton;
 
 namespace Slic3r { namespace GUI {
 
@@ -38,6 +41,16 @@ public:
     // The last on_page_changing vetoed leaving a settings page (not a veto by the page being entered).
     bool leave_vetoed() const { return m_leave_vetoed; }
 
+    // The 3D | Preview switch of the top bar, for the merged Prepare tab: Prepare's button stands for both pages and
+    // the Preview button is hidden. The switch is built where the side tools are, `hide_preview_button()` runs once
+    // both pages are in the book.
+    // Returns the panel that holds the switch (it has the tab bar's colour).
+    wxWindow*     create_view_switch(MainFrame& frame, wxWindow* parent);
+    wxWindow*     view_switch() const { return m_view_panel; }
+    void          hide_preview_button();
+    // The tab book is on the page named `page`: shows the switch on Prepare and Preview and keeps it and Prepare's button in step.
+    void          on_view_changed(const wxString& page);
+
     void update_mode();
     void msw_rescale();
     void sys_color_changed() { msw_rescale(); }
@@ -59,6 +72,8 @@ private:
     // The multi-bed-type capability when the Printers page was entered; a change is normalised on leaving.
     bool         m_initial_multi_bed_types{false};
     bool         m_leave_vetoed{false};
+    wxWindow*    m_view_panel{nullptr};
+    SwitchButton* m_view_switch{nullptr};
     std::string  m_editing_filament_id;
 };
 

@@ -3911,6 +3911,7 @@ bool GUI_App::on_init_inner()
         } else {
             mainframe->select_tab(TAB_ID_HOME);
         }
+        mainframe->sync_view_switch(); // the start page may fire no page-changed event
     }
 
     sidebar().obj_list()->init();

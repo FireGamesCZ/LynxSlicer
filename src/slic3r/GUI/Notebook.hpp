@@ -227,7 +227,9 @@ public:
             //not allowed, skip it
             return ret;
         }
-        GetBtnsListCtrl()->SetSelection(n);
+        // A hidden button (LynxSlicer's Preview, shown through Prepare's) keeps the highlight where it is.
+        if (GetBtnsListCtrl()->GetBtnsSizer()->IsShown(n))
+            GetBtnsListCtrl()->SetSelection(n);
 
         // check that only the selected page is visible and others are hidden:
         for (size_t page = 0; page < m_pages.size(); page++) {
