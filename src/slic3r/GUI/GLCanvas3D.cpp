@@ -1,6 +1,7 @@
 #include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/SyntheticInput.hpp"
 #include "slic3r/GUI/ToolbarLayout.hpp"
+#include "slic3r/GUI/LynxSettingsTabs.hpp" // LynxSlicer: 3D | Preview switch
 #include "libslic3r/Point.hpp"
 #include <limits>
 #include <string>
@@ -3107,13 +3108,29 @@ static constexpr float CANVAS_TOOLBAR_PADDING = 2.f;
 static constexpr float CANVAS_TOOLBAR_BUTTON  = 36.f;
 static constexpr float CANVAS_TOOLBAR_SPACING = 6.f;
 
-// What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
-float GLCanvas3D::get_canvas_corner_height() const
+// LynxSlicer: the 3D | Preview switch sits above the corner, as a row of two round buttons in a window with the toolbar's padding.
+static constexpr float VIEW_SWITCH_HEIGHT = 2.f * CANVAS_TOOLBAR_PADDING + CANVAS_TOOLBAR_BUTTON;
+
+bool GLCanvas3D::view_switch_shown() const
+{
+    return wxGetApp().is_editor() && !m_design_canvas &&
+           (m_canvas_type == ECanvasType::CanvasView3D || m_canvas_type == ECanvasType::CanvasPreview) &&
+           wxGetApp().mainframe != nullptr && wxGetApp().mainframe->lynx_tabs() != nullptr;
+}
+
+// Without the switch: the 3D navigator, or else the canvas toolbar.
+static float corner_height_without_switch()
 {
     if (wxGetApp().show_3d_navigator())
         return NAVIGATOR_SIZE;
     const int buttons = wxGetApp().show_canvas_zoom_button() ? 3 : 2;
     return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
+}
+
+// What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
+float GLCanvas3D::get_canvas_corner_height() const
+{
+    return corner_height_without_switch() + (view_switch_shown() ? CANVAS_TOOLBAR_SPACING + VIEW_SWITCH_HEIGHT : 0.f);
 }
 
 // What the one layer mode and preview menu buttons take at the bottom-right corner of the sliced preview.
@@ -11309,6 +11326,8 @@ void GLCanvas3D::_render_overlays()
 
     _render_3d_navigator();
 
+    _render_view_switch();
+
     _render_canvas_toolbar();
 
     // Recorded by the scene pass, which a reused frame skips.
@@ -11703,12 +11722,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     const float y_offset = is_collapse_toolbar_on_left() ? (get_collapse_toolbar_height() + 5) : 0;
     // Make sure the window does not overlap the 3d navigator
     auto window_height_max = canvas_h - y_offset;
-    if (wxGetApp().show_3d_navigator()) {
-        window_height_max -= (128 * f_scale + 5);
-    }
-    else { // ORCA spacing for canvas menu, zoom button is optional
-        window_height_max -= ((get_canvas_corner_height() + 4.f) * f_scale + 5);
-    }
+    // LynxSlicer: the corner height covers the navigator or canvas menu, and the 3D | Preview switch above it
+    window_height_max -= ((get_canvas_corner_height() + 4.f) * f_scale + 5);
 
     // ORCA simplify and correct window size and margin calculations and get values from style
     ImGuiWrapper& imgui = *wxGetApp().imgui();
@@ -12489,6 +12504,58 @@ void GLCanvas3D::_render_canvas_toolbar()
     imgui.end();
 
     _render_section_view_panel(section_panel_pos);
+}
+
+// LynxSlicer: the 3D | Preview switch, above the bottom-left corner; the lit button is the view on screen
+void GLCanvas3D::_render_view_switch()
+{
+    if (!view_switch_shown())
+        return;
+
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    float         sc    = get_scale();
+#ifdef WIN32
+    sc *= (float) get_dpi_for_window(wxGetApp().GetTopWindow()) / (float) DPI_DEFAULT;
+#endif // WIN32
+
+    const ImVec2 btn_size = ImVec2(CANVAS_TOOLBAR_BUTTON, CANVAS_TOOLBAR_BUTTON) * sc;
+    const ImVec2 padding  = ImVec2(CANVAS_TOOLBAR_PADDING, CANVAS_TOOLBAR_PADDING) * sc;
+    imgui.set_next_window_pos(CANVAS_TOOLBAR_MARGIN * sc,
+                              float(get_canvas_size().get_height()) - (corner_height_without_switch() + CANVAS_TOOLBAR_SPACING) * sc,
+                              ImGuiCond_Always, 0, 1); // pivot bottom-left
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0    );
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding   , {0,0});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing    , {0,0});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , padding);
+
+    imgui.begin(std::string("##ViewSwitch"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
+                                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize);
+
+    using Icon = GLGizmosManager::MENU_ICON_NAME;
+    const bool on_preview = m_canvas_type == ECanvasType::CanvasPreview;
+    for (const bool preview : {false, true}) {
+        const bool lit = preview == on_preview;
+        // The icons of one view are consecutive: plain, hover, dark, dark hover, then the same lit.
+        const int  base = int(preview ? Icon::IC_CANVAS_VIEW_PREVIEW : Icon::IC_CANVAS_VIEW_3D) + (lit ? 4 : 0) + (m_is_dark ? 2 : 0);
+        const ImTextureID normal_id = m_gizmos.get_icon_texture_id(Icon(base));
+        const ImTextureID hover_id  = m_gizmos.get_icon_texture_id(Icon(base + 1));
+        const std::string name = preview ? _u8L("Preview") : _u8L("3D");
+
+        if (preview)
+            ImGui::SameLine(0.f, 0.f);
+        ImGui::PushID(preview ? 1 : 0);
+        const bool clicked = ImGui::ImageButton3(normal_id, hover_id, btn_size);
+        ImGui::PopID();
+        imgui.record_named_item(name, "toggle", lit ? 1 : 0);
+        if (clicked && !lit && wxGetApp().mainframe->lynx_tabs() != nullptr)
+            wxGetApp().mainframe->lynx_tabs()->select_view(preview);
+        else if (ImGui::IsItemHovered())
+            imgui.tooltip(name, ImGui::GetFontSize() * 20.0f);
+    }
+
+    ImGui::PopStyleVar(4);
+    imgui.end();
 }
 
 // ORCA: one layer mode and preview menu buttons on the bottom-right corner of the sliced preview

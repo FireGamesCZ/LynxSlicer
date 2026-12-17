@@ -58,15 +58,19 @@ the Print settings tab; the full print settings are no longer in the sidebar.
 
 The Preview page keeps its id and page (many callers, and the MCP tools, use
 `prepare`/`preview`), but its tab button is hidden. Prepare's button stands for both and a
-`3D | Preview` switch in the top bar, next to Slice, changes the view. The switch goes
-through the tab bar's own selection event, so leaving a G-code-only project asks as the
-Prepare button does; a refused switch puts the switch back.
+`3D | Preview` switch in the canvas, bottom-left above the 3D navigator (or the canvas
+toolbar when the navigator is off), as PrusaSlicer has it, changes the view. It is two
+round ImGui buttons drawn by `GLCanvas3D::_render_view_switch`; the lit one is the view on
+screen. A click posts the tab bar's own selection event (`LynxSettingsTabs::select_view`),
+so leaving a G-code-only project asks as the Prepare button does, and a refused switch
+changes nothing. `get_canvas_corner_height()` includes the switch, so the legend and the
+plate toolbar stay clear of it. It is hidden outside Prepare and Preview, and on the CAD canvas.
 
 Rules that hold the trick together:
 
 - A hidden tab button never takes the highlight. The Notebook highlights the clicked
   button after `PAGE_CHANGED`, so on Preview the highlight is moved to Prepare afterwards.
-- `fit_tab_labels` skips hidden buttons, and measures from the leftmost side tool shown.
+- `fit_tab_labels` skips hidden buttons.
 - Ctrl+Tab skips hidden buttons.
 
 ## Mode switch
@@ -80,6 +84,7 @@ the header of each settings page (`Tab`), so no extra control is needed in the t
   (`on_page_changing`, `on_page_changed`, `on_page_left`).
 - `MainFrame`: `init_tabpanel` (PAGE_CHANGED/CHANGING), `create_preset_tabs`,
   `create_side_tools`, `fit_tab_labels`, the Ctrl+Tab handler; `Notebook::SetSelection` (hidden buttons).
+- `GLCanvas3D`: `_render_view_switch`, `get_canvas_corner_height` and the preview legend cap in `GCodeViewer::render_legend`.
 - `ParamsPanel`: objects-only mode without a `TabPrint`, `update_mode`.
 - Sidebar: `update_presets` for the process row, `begin_filament_edit`, `jump_to_option`.
 - Any new caller of `params_dialog()`.

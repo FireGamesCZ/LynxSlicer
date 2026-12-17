@@ -4780,7 +4780,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     // LynxSlicer: also stay above the bottom-left navigator / corner menu
     // and left of the layer slider; never below a quarter of the canvas on a short window
     const float cnv_h = static_cast<float>(cnv_size.get_height());
-    const float max_height = std::max(0.25f * cnv_h, std::min(0.75f * cnv_h, cnv_h - 140.0f * m_scale));
+    const float corner_h   = wxGetApp().plater()->get_current_canvas3D()->get_canvas_corner_height();
+    const float max_height = std::max(0.25f * cnv_h, std::min(0.75f * cnv_h, cnv_h - (corner_h + 12.0f) * m_scale));
     const float legend_max_w = std::max(100.0f * m_scale, float(canvas_width) - right_margin * m_scale - left_margin);
     const float child_height = 0.3333f * max_height;
     ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { legend_max_w, max_height });

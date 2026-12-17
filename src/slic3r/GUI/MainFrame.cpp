@@ -1909,8 +1909,6 @@ void MainFrame::fit_tab_labels()
 
     // The side tools start at the REC pill while it shows, else at the slice button's dropdown.
     const wxWindow* side = m_slice_option_btn;
-    if (const wxWindow* view_switch = m_lynx_tabs->view_switch(); view_switch && view_switch->IsShown())
-        side = view_switch;
     if (m_recording->IsShown())
         side = m_recording;
 
@@ -2466,7 +2464,6 @@ wxBoxSizer* MainFrame::create_side_tools()
     m_recording = new RecordingIndicator(this);
     m_recording->Hide();
     sizer->Add(m_recording, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
-    sizer->Add(m_lynx_tabs->create_view_switch(*this, this), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(15));
     sizer->Add(slice_panel);
     sizer->Add(FromDIP(15), 0, 0, 0, 0);
     sizer->Add(print_panel);
@@ -4512,12 +4509,6 @@ void MainFrame::select_tab(wxPanel* panel)
 void MainFrame::select_prepare_for_gl_init()
 {
     m_tabpanel->ChangeSelection(m_tabpanel->FindPageByName(TAB_ID_PREPARE));
-    m_lynx_tabs->on_view_changed(TAB_ID_PREPARE); // no page-changed event came
-}
-
-void MainFrame::sync_view_switch()
-{
-    m_lynx_tabs->on_view_changed(m_tabpanel->GetSelectedPageName());
 }
 
 // The book shows its first page as it is inserted, while the frame is hidden and nothing

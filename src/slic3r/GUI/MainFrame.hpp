@@ -489,7 +489,6 @@ public:
     // post_init() needs the plater's canvas on screen to initialize OpenGL; this pass does not
     // build the settings page.
     void        select_prepare_for_gl_init();
-    void        sync_view_switch();
     // Builds the lazy tab pages while the user is idle; post_init() calls it once.
     void        prebuild_pages_when_idle();
     bool        prebuild_pending() const { return m_idle.pending(); }

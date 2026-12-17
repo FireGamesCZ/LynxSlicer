@@ -42,7 +42,7 @@ in the left sidebar and filament and printer settings in a dialog (`ParamsDialog
 blocks the rest of the window. Built (design in [docs/HLSD/lynx-layout.md](docs/HLSD/lynx-layout.md)):
 
 - top tabs: Home, Prepare (3D and Preview in one tab, switched by a 3D | Preview switch in
-  the top bar), Print settings, Filaments, Printers, Device, Project, Calibration
+  the canvas, bottom-left), Print settings, Filaments, Printers, Device, Project, Calibration
 - the three settings pages are owned by `LynxSettingsTabs`; `ParamsDialog` is kept as
   upstream and never constructed
 - sidebar on the right: preset selectors, a process preset row, the object list with
