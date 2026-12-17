@@ -198,6 +198,11 @@ State on `lynx` after this push:
   `resources/images/canvas_view_*.svg`, `LynxSettingsTabs::select_view`). Built and checked headless:
   `widget_click` on Preview/3D switches pages, Prepare stays highlighted. Next: run the three reviews
   (Opus, Sonnet, Haiku) on that commit, fix, then install. Not checked: dark mode icons, Windows DPI.
+  Sonnet's review (done) found: with the 3D navigator hidden, the section-view panel opens upward from
+  x=10 and covers the switch (fix: raise `section_panel_pos.y` by the switch height + spacing when
+  `view_switch_shown()` and the navigator is off); and `_u8L("3D")` in `_render_view_switch` lost its
+  `// TRN 3D view of the plate, as opposed to the sliced preview` comment. Opus and Haiku reviews were
+  stopped (weekly limit) and still need to run.
 - Owner feedback 2026-12-17 on the build: 3D|Preview location should be PrusaSlicer's (done above);
   legend on the left (done); preset edit button, option search, Edit Filament flow all work; the Bambu
   "debugger found" dialog did not come back.
