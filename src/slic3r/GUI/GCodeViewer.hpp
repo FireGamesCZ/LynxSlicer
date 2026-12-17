@@ -468,7 +468,7 @@ public:
     // ORCA: the toolpaths of translucent filaments, blended over the scene, then the markers. render_scene() leaves both out.
     void render_translucent_toolpaths(int canvas_width, int canvas_height);
     // Legend, sliders, the marker's position window and the G-code window, all ImGui.
-    void render_overlay(int canvas_width, int canvas_height, int right_margin);
+    void render_overlay(int canvas_width, int canvas_height, int right_margin, float left_margin = 0.f); // LynxSlicer: legend sits on the left
     // ORCA: realistic view. Depth-only pass drawing the toolpaths as the light sees them, into
     // the shadow map the caller has bound, and the map they sample back in render_scene.
     void render_shadow_casters(const Transform3d& light_view_matrix, const Transform3d& light_projection_matrix, const Vec3d& light_position);
@@ -653,7 +653,7 @@ private:
     ColorRGBA shown_filament_color(ColorRGBA color) const;
 
     //BBS: GUI refactor: add canvas size
-    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin);
+    void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float left_margin);
     void render_legend_color_arr_recommen(float window_padding);
     void render_slider(int canvas_width, int canvas_height);
 };

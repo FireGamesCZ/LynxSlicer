@@ -2772,13 +2772,13 @@ void GCodeViewer::set_clipping_plane(const ClippingPlane& plane)
     m_viewer.set_clipping_plane(m_clipping_plane);
 }
 
-void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_margin)
+void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_margin, float left_margin)
 {
     if (m_viewer.get_extrusion_roles().empty())
         return;
 
     float legend_height = 0.0f;
-    render_legend(legend_height, canvas_width, canvas_height, right_margin);
+    render_legend(legend_height, canvas_width, canvas_height, right_margin, left_margin);
 
     if (m_user_mode != wxGetApp().get_mode()) {
         update_by_mode(wxGetApp().get_mode());
@@ -4754,7 +4754,7 @@ void GCodeViewer::render_legend_color_arr_recommen(float window_padding)
     ImGui::PopStyleVar(1);
 }
 
-void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin)
+void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin, float left_margin)
 {
     if (!is_legend_shown())
         return;
@@ -4764,7 +4764,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to the right
-    imgui.set_next_window_pos(float(canvas_width - right_margin * m_scale), 4.0f * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
+    // LynxSlicer: top-left, right of the plate toolbar
+    imgui.set_next_window_pos(left_margin, 4.0f * m_scale, ImGuiCond_Always, 0.0f, 0.0f); // ORCA add a small gap to top to create seperation with main toolbar
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0,0.0));
     ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(1.0f,1.0f,1.0f,0.6f));
@@ -4776,9 +4777,13 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     //ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.f, 1.f, 1.f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, {1, 0, 0, 0});
     ImGui::SetNextWindowBgAlpha(0.8f);
-    const float max_height = 0.75f * static_cast<float>(cnv_size.get_height());
+    // LynxSlicer: also stay above the bottom-left navigator / corner menu
+    // and left of the layer slider; never below a quarter of the canvas on a short window
+    const float cnv_h = static_cast<float>(cnv_size.get_height());
+    const float max_height = std::max(0.25f * cnv_h, std::min(0.75f * cnv_h, cnv_h - 140.0f * m_scale));
+    const float legend_max_w = std::max(100.0f * m_scale, float(canvas_width) - right_margin * m_scale - left_margin);
     const float child_height = 0.3333f * max_height;
-    ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { -1.0f, max_height });
+    ImGui::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { legend_max_w, max_height });
     imgui.begin(std::string("Legend"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
 
     enum class EItemType : unsigned char

@@ -11099,7 +11099,10 @@ void GLCanvas3D::_render_gcode_overlay(int canvas_width, int canvas_height)
 #endif // WIN32
 
     m_gcode_viewer.get_layers_slider()->set_bottom_margin(get_preview_toolbar_height() * sc);
-    m_gcode_viewer.render_overlay(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE);
+    // LynxSlicer: legend goes right of the plate toolbar (previous frame), else right of the collapse toolbar
+    const float legend_left = m_plate_toolbar_right > 0.f ? m_plate_toolbar_right + 4.f * sc
+                                                          : 5.f * sc + (is_collapse_toolbar_on_left() ? get_collapse_toolbar_width() : 0.f);
+    m_gcode_viewer.render_overlay(canvas_width, canvas_height, SLIDER_RIGHT_MARGIN * GCODE_VIEWER_SLIDER_SCALE, legend_left);
     // Before apply_gcode_sliders(), which redraws after a click on the one layer mode button
     if (m_gcode_viewer.has_data())
         _render_preview_toolbar();
@@ -11586,6 +11589,10 @@ static bool plate_toolbar_keeps_scrollbar(bool shown, float scrollbar_size)
 //when rendering, {0, 0} is at the center, {-0.5, 0.5} at the left-up
 void GLCanvas3D::_render_imgui_select_plate_toolbar()
 {
+    // LynxSlicer: the legend reads m_plate_toolbar_right before this runs; redraw once when it changes so it follows
+    struct RightEdgeWatch { float& v; float prev; ~RightEdgeWatch() { if (v != prev) wxGetApp().imgui()->set_requires_extra_frame(); } };
+    RightEdgeWatch right_edge_watch{m_plate_toolbar_right, m_plate_toolbar_right};
+    m_plate_toolbar_right = 0.f; // set below when the toolbar is drawn
     if (!m_sel_plate_toolbar.is_enabled()) {
         if (!m_render_preview)
             m_render_preview = true;
@@ -11738,6 +11745,8 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
 
     imgui.set_next_window_pos(canvas_w * 0 + 5.0f * f_scale, canvas_h * 0 + y_offset, ImGuiCond_Always, 0, 0); // ORCA Add slight gap on left edge so toolbar looks like floating and it creates separation with sidebar
     imgui.set_next_window_size(window_width, window_height, ImGuiCond_Always);
+    // LynxSlicer: the legend's anchor; counts the scrollbar whenever it can appear, so hovering does not move the legend
+    m_plate_toolbar_right = 5.0f * f_scale + window_width + (!show_scroll && window_height_calc > window_height_max ? scrollbar_size : 0.f);
 
     if (show_scroll)
         imgui.begin(_L("Select Plate"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);

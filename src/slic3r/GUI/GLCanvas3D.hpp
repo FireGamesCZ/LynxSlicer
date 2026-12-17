@@ -791,6 +791,7 @@ private:
     mutable GLToolbar m_main_toolbar;
     mutable GLToolbar m_separator_toolbar;
     mutable IMToolbar m_sel_plate_toolbar;
+    float m_plate_toolbar_right{0.f}; // LynxSlicer: right edge of the plate toolbar, 0 when not drawn
     // Thumbnails of the plate switcher (Focus mode), refreshed when the plater's version changes.
     std::vector<std::unique_ptr<IMToolbarItem>> m_plate_switcher_items;
     unsigned m_plate_switcher_version{ unsigned(-1) };
