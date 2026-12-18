@@ -1,0 +1,138 @@
+{
+ "synthetic": true,
+ "note": "SYNTHETIC: built by hand from the field names, enums and example values of the PrusaLink OpenAPI spec (https://raw.githubusercontent.com/prusa3d/Prusa-Link-Web/master/spec/openapi.yaml) and from when Buddy firmware omits the job object (src/state/printer_state.cpp has_job). Not recorded traffic. ERROR comes from the Python PrusaLink (MK3) on a serial/link fault (state_manager.py) and resolves back; the job is dropped in ERROR (const.py JOB_DESTROYING_STATES) and the print continues under a new job id with the same file. Buddy firmware does not report ERROR.",
+ "polls": [
+  {
+   "status": {
+    "printer": {
+     "state": "PRINTING",
+     "temp_nozzle": 214.9,
+     "target_nozzle": 215.0,
+     "temp_bed": 59.5,
+     "target_bed": 60.0,
+     "flow": 100,
+     "speed": 100,
+     "fan_hotend": 4200,
+     "fan_print": 4200
+    },
+    "storage": {
+     "name": "USB",
+     "path": "/usb",
+     "read_only": false
+    },
+    "job": {
+     "id": 7,
+     "progress": 12.0,
+     "time_printing": 432,
+     "time_remaining": 3168
+    }
+   },
+   "job": {
+    "id": 7,
+    "state": "PRINTING",
+    "progress": 12.0,
+    "time_printing": 432,
+    "time_remaining": 3168,
+    "inaccurate_estimates": false,
+    "file": {
+     "name": "CUBE~1.BGC",
+     "display_name": "cube_0.2mm_PLA_MK4_1h.bgcode",
+     "path": "/usb",
+     "display_path": "/USB",
+     "size": 2393142,
+     "m_timestamp": 1648042843
+    }
+   }
+  },
+  {
+   "status": {
+    "printer": {
+     "state": "ERROR",
+     "temp_nozzle": 214.9,
+     "target_nozzle": 215.0,
+     "temp_bed": 59.5,
+     "target_bed": 60.0,
+     "flow": 100,
+     "speed": 100,
+     "fan_hotend": 4200,
+     "fan_print": 4200,
+     "status_printer": {
+      "ok": false,
+      "message": "Thermal runaway"
+     }
+    }
+   },
+   "job": null
+  },
+  {
+   "status": {
+    "printer": {
+     "state": "PRINTING",
+     "temp_nozzle": 214.9,
+     "target_nozzle": 215.0,
+     "temp_bed": 59.5,
+     "target_bed": 60.0,
+     "flow": 100,
+     "speed": 100,
+     "fan_hotend": 4200,
+     "fan_print": 4200
+    },
+    "storage": {
+     "name": "USB",
+     "path": "/usb",
+     "read_only": false
+    },
+    "job": {
+     "id": 8,
+     "progress": 13.0,
+     "time_printing": 432,
+     "time_remaining": 3168
+    }
+   },
+   "job": {
+    "id": 8,
+    "state": "PRINTING",
+    "progress": 13.0,
+    "time_printing": 432,
+    "time_remaining": 3168,
+    "inaccurate_estimates": false,
+    "file": {
+     "name": "CUBE~1.BGC",
+     "display_name": "cube_0.2mm_PLA_MK4_1h.bgcode",
+     "path": "/usb",
+     "display_path": "/USB",
+     "size": 2393142,
+     "m_timestamp": 1648042843
+    }
+   }
+  },
+  {
+   "status": {
+    "printer": {
+     "state": "ERROR",
+     "temp_nozzle": 214.9,
+     "target_nozzle": 215.0,
+     "temp_bed": 59.5,
+     "target_bed": 60.0,
+     "flow": 100,
+     "speed": 100,
+     "fan_hotend": 4200,
+     "fan_print": 4200,
+     "status_printer": {
+      "ok": false,
+      "message": "Thermal runaway"
+     }
+    }
+   },
+   "job": null
+  },
+  {
+   "status": {
+    "printer": {
+     "state": "IDLE"
+    }
+   },
+   "job": null
+  }
+ ]
+}
