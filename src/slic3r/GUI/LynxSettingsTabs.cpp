@@ -110,13 +110,27 @@ void LynxSettingsTabs::on_page_left(wxWindow* old_page)
     }
 }
 
+bool LynxSettingsTabs::preview_page_selected() const
+{
+    return m_tabs != nullptr && m_tabs->GetSelectedPageName() == TAB_ID_PREVIEW;
+}
+
 void LynxSettingsTabs::select_view(bool preview)
 {
     if (!m_tabs)
         return;
+    const wxString page = preview ? TAB_ID_PREVIEW : TAB_ID_PREPARE;
+    // The page is already selected, so no page change follows: the canvas can differ from it (a refused Preview, a
+    // declined slice), and the switch then sets the canvas as entering the page does, after the checks a click on
+    // the Prepare button makes.
+    if (m_tabs->GetSelectedPageName() == page) {
+        if (preview || m_frame->prepare_entry_allowed())
+            m_frame->show_plater_view(page);
+        return;
+    }
     // The tab bar's own click event, so leaving a G-code-only project asks as the Prepare button does.
     wxCommandEvent evt(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED);
-    evt.SetId(m_tabs->FindPageByName(preview ? TAB_ID_PREVIEW : TAB_ID_PREPARE));
+    evt.SetId(m_tabs->FindPageByName(page));
     wxPostEvent(m_tabs, evt);
 }
 

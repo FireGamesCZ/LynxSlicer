@@ -62,9 +62,18 @@ The Preview page keeps its id and page (many callers, and the MCP tools, use
 toolbar when the navigator is off), as PrusaSlicer has it, changes the view. It is two
 round ImGui buttons drawn by `GLCanvas3D::_render_view_switch`; the lit one is the view on
 screen. A click posts the tab bar's own selection event (`LynxSettingsTabs::select_view`),
-so leaving a G-code-only project asks as the Prepare button does, and a refused switch
-changes nothing. `get_canvas_corner_height()` includes the switch, so the legend and the
-plate toolbar stay clear of it. It is hidden outside Prepare and Preview, and on the CAD canvas.
+so leaving a G-code-only project asks as the Prepare button does. A click is handled after the
+frame, as it may open a modal. A refused Preview switch from Prepare still selects the Preview
+page, so the tab bar keeps Prepare lit (`on_view_changed`) and only the canvas stays 3D. `get_canvas_corner_height()` includes the switch, so the legend and the
+plate toolbar stay clear of it; with the navigator off, the section-view panel, which opens upward
+from the canvas toolbar, starts above the switch. It is hidden outside Prepare and Preview, on the CAD canvas, in the Assemble view and in
+G-code viewer mode. Assemble is left by its own toolbar button, and the way on to Preview is
+Assemble -> 3D -> Preview, since neither switch button would be lit there. A click on the
+button of the page already selected (the canvas can differ after a refused Preview or a
+declined slice) sets the canvas as entering that page does (`MainFrame::show_plater_view`), after
+the checks a Prepare click makes (`MainFrame::prepare_entry_allowed`). The lit button also acts
+while the selected page differs from the canvas, so the 3D view of a declined slice returns to
+Prepare (whose entry re-enables Undo and Redo).
 
 Rules that hold the trick together:
 

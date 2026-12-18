@@ -1327,18 +1327,8 @@ void MainFrame::update_layout()
         m_tabpanel->Bind(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED, [this](wxCommandEvent& evt)
         {
             // jump to 3deditor under preview_only mode
-            if (evt.GetId() == m_tabpanel->FindPageByName(TAB_ID_PREPARE)) {
-                Sidebar& sidebar = GUI::wxGetApp().sidebar();
-                if (sidebar.need_auto_sync_after_connect_printer()) {
-                    sidebar.set_need_auto_sync_after_connect_printer(false);
-                    sidebar.sync_extruder_list();
-                }
-
-                m_plater->update(true);
-
-                if (!preview_only_hint())
-                    return;
-            }
+            if (evt.GetId() == m_tabpanel->FindPageByName(TAB_ID_PREPARE) && !prepare_entry_allowed())
+                return;
             evt.Skip();
         });
 
@@ -1581,8 +1571,41 @@ DesignPanel* MainFrame::shown_design_panel() const
 }
 #endif
 
+// Lynx: the canvas a plater page (Prepare or Preview) shows; also run by LynxSettingsTabs::select_view when that page
+// is already selected, so the canvas follows the 3D | Preview switch. Returns false when the Preview gate refuses.
+bool MainFrame::show_plater_view(const wxString& page)
+{
+    if (page == TAB_ID_PREPARE) {
+        wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_3D));
+        m_param_panel->OnActivate();
+    }
+    else if (page == TAB_ID_PREVIEW) {
+        m_plater->reset_check_status();
+        if (!m_plater->check_ams_status(m_slice_select == eSliceAll))
+            return false;
+        wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_PREVIEW));
+        m_param_panel->OnActivate();
+    }
+    return true;
+}
+
+// Lynx: the work before the Prepare page is entered (the tab button's click, or the 3D | Preview switch on Prepare);
+// false when preview_only_hint() vetoes it.
+bool MainFrame::prepare_entry_allowed()
+{
+    Sidebar& sidebar = GUI::wxGetApp().sidebar();
+    if (sidebar.need_auto_sync_after_connect_printer()) {
+        sidebar.set_need_auto_sync_after_connect_printer(false);
+        sidebar.sync_extruder_list();
+    }
+
+    m_plater->update(true);
+
+    return preview_only_hint();
+}
+
 void MainFrame::init_tabpanel() {
-    m_lynx_tabs = std::make_unique<LynxSettingsTabs>(); // before the side tools, which hold its 3D | Preview switch
+    m_lynx_tabs = std::make_unique<LynxSettingsTabs>();
     // wxNB_NOPAGETHEME: Disable Windows Vista theme for the Notebook background. The theme performance is terrible on
     // Windows 10 with multiple high resolution displays connected.
     // BBS
@@ -1625,17 +1648,8 @@ void MainFrame::init_tabpanel() {
         if (m_lynx_tabs)
             m_lynx_tabs->on_view_changed(m_last_selected_tab);
         if (panel == m_plater) {
-            if (m_last_selected_tab == TAB_ID_PREPARE) {
-                wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_3D));
-                m_param_panel->OnActivate();
-            }
-            else if (m_last_selected_tab == TAB_ID_PREVIEW) {
-                m_plater->reset_check_status();
-                if (!m_plater->check_ams_status(m_slice_select == eSliceAll))
-                    return;
-                wxPostEvent(m_plater, SimpleEvent(EVT_GLVIEWTOOLBAR_PREVIEW));
-                m_param_panel->OnActivate();
-            }
+            if (!show_plater_view(m_last_selected_tab))
+                return;
             fit_tab_labels(); // ORCA on switching prepare / preview
         }
         //else if (panel == m_param_panel)

@@ -12311,7 +12311,10 @@ void GLCanvas3D::_render_canvas_toolbar()
             align_section_view_to_camera();
         imgui.tooltip(_L("Section view"), ImGui::GetFontSize() * 20.0f);
     }
-    const ImVec2 section_panel_pos = ImGui::GetItemRectMin() - ImVec2(0.f, spacing.y);
+    ImVec2 section_panel_pos = ImGui::GetItemRectMin() - ImVec2(0.f, spacing.y);
+    // Lynx: without the 3D navigator the 3D | Preview switch sits right above this toolbar, so the panel opens above it
+    if (view_switch_shown() && !wxGetApp().show_3d_navigator())
+        section_panel_pos.y -= (CANVAS_TOOLBAR_SPACING + VIEW_SWITCH_HEIGHT) * sc;
 
     ImGui::Dummy({ 0, spacing.y});
 
@@ -12540,7 +12543,11 @@ void GLCanvas3D::_render_view_switch()
         const int  base = int(preview ? Icon::IC_CANVAS_VIEW_PREVIEW : Icon::IC_CANVAS_VIEW_3D) + (lit ? 4 : 0) + (m_is_dark ? 2 : 0);
         const ImTextureID normal_id = m_gizmos.get_icon_texture_id(Icon(base));
         const ImTextureID hover_id  = m_gizmos.get_icon_texture_id(Icon(base + 1));
-        const std::string name = preview ? _u8L("Preview") : _u8L("3D");
+        const std::string name = preview ?
+            // TRN The sliced preview of the plate, as opposed to its 3D view
+            _u8L("Preview") :
+            // TRN 3D view of the plate, as opposed to the sliced preview
+            _u8L("3D");
 
         if (preview)
             ImGui::SameLine(0.f, 0.f);
@@ -12548,8 +12555,18 @@ void GLCanvas3D::_render_view_switch()
         const bool clicked = ImGui::ImageButton3(normal_id, hover_id, btn_size);
         ImGui::PopID();
         imgui.record_named_item(name, "toggle", lit ? 1 : 0);
-        if (clicked && !lit && wxGetApp().mainframe->lynx_tabs() != nullptr)
-            wxGetApp().mainframe->lynx_tabs()->select_view(preview);
+        LynxSettingsTabs* const lynx_tabs = wxGetApp().mainframe->lynx_tabs();
+        // A lit button still acts while the selected page differs from the canvas, so the 3D view of a declined slice
+        // can return to Prepare (whose entry re-enables Undo/Redo).
+        if (clicked && lynx_tabs != nullptr && (!lit || lynx_tabs->preview_page_selected() != on_preview)) {
+            // Lynx: After this frame: the switch may open a modal or rebuild the canvas.
+            if (m_canvas != nullptr && !wxGetApp().is_closing())
+                m_canvas->CallAfter([preview]() {
+                    auto& app = wxGetApp();
+                    if (!app.is_closing() && app.mainframe != nullptr && app.mainframe->lynx_tabs() != nullptr)
+                        app.mainframe->lynx_tabs()->select_view(preview);
+                });
+        }
         else if (ImGui::IsItemHovered())
             imgui.tooltip(name, ImGui::GetFontSize() * 20.0f);
     }

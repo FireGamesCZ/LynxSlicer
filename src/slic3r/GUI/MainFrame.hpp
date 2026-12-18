@@ -486,6 +486,8 @@ public:
     void        select_tab(wxPanel* panel);
     void        select_tab(const wxString& id = wxString());
     void        request_select_tab(const wxString& id);
+    bool        prepare_entry_allowed(); // Lynx: what a click on the Prepare tab does first; false if it vetoes
+    bool        show_plater_view(const wxString& page); // Lynx: Prepare/Preview canvas; false if refused
     // post_init() needs the plater's canvas on screen to initialize OpenGL; this pass does not
     // build the settings page.
     void        select_prepare_for_gl_init();

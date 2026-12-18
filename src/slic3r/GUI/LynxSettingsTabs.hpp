@@ -44,6 +44,8 @@ public:
     // `hide_preview_button()` runs once both pages are in the book. The 3D | Preview switch is in the canvas.
     // Switches to the Preview (or Prepare) page as a click on its tab button would, so the G-code-only veto applies.
     void          select_view(bool preview);
+    // The Preview page is selected; the canvas can still show 3D (a refused Preview check, a declined slice).
+    bool          preview_page_selected() const;
     void          hide_preview_button();
     // The tab book is on the page named `page`: keeps Prepare's button highlighted on Preview.
     void          on_view_changed(const wxString& page);
