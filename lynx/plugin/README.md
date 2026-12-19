@@ -2,7 +2,10 @@
 
 Shows and edits the spool inventory in a tab. All logic is in `lynx/core/lynx_core`
 (`ui_api.py` handles the page's requests, `spools_page.py` is the page); `lynx_spools.py`
-only wires them to OrcaSlicer. It requests no permissions.
+only wires them to OrcaSlicer. It declares no permissions. A PrusaLink printer with an address and a
+credential is polled on a thread of its own: the app then asks once to let the plug-in start threads and once per
+printer host for network access (a Yes covers web requests to that host, no other connection). PrusaLink tracking needs LynxSlicer's
+`orca.host.ui.call_after`; stock OrcaSlicer has none, and there PrusaLink printers are not polled.
 
 ## Install
 

@@ -308,6 +308,13 @@ class Listen(unittest.TestCase):
         with self.assertRaises(pl.AuthError):
             pl.listen("h", {}, lambda e: None, poller=Refusing(), sleep=lambda s: None)
 
+    def test_a_network_denial_by_the_host_ends_the_loop(self):
+        class Denied:  # the plug-in host's audit hook refusing the request: not an offline printer
+            def poll(self):
+                raise PermissionError("urllib.Request: audit permission required")
+        with self.assertRaises(PermissionError):
+            pl.listen("h", {}, lambda e: None, poller=Denied(), sleep=lambda s: None)
+
 
 PASSWORD, KEY, REALM = "secret", "abc123", "Printer API"
 
@@ -380,6 +387,39 @@ class Http(unittest.TestCase):
         self.assertEqual(p.poll()[0]["job"]["progress"], 3.0)
         with self.assertRaises(pl.AuthError):
             pl.Poller(self.host, {"api_key": "bad"}).poll()
+
+    def test_a_redirect_is_not_followed_and_the_key_goes_nowhere(self):
+        other_seen = []
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                other_seen.append(self.headers.get("X-Api-Key"))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+        other = http.server.HTTPServer(("127.0.0.1", 0), Other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+
+        class Redirect(Handler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{other.server_port}/x")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        for creds in ({"api_key": KEY}, {"password": PASSWORD}):
+            with self.assertRaises(OSError):
+                pl.Poller(f"127.0.0.1:{srv.server_port}", creds).poll()
+        self.assertEqual(other_seen, [])
 
     def test_truncated_and_empty_replies_are_offline(self):
         Handler.mode = "key"

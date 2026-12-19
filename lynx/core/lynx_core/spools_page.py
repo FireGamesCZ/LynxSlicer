@@ -66,7 +66,7 @@ PAGE = r"""<!doctype html>
 <details id="filaments"><summary>Filaments</summary><ul id="filament-list" aria-label="Filaments"></ul>
 <p id="nofilaments" class="empty-note">No filaments yet.</p></details>
 <details id="printers"><summary>Printers</summary>
-<p class="sub">Prints are matched to a printer by its serial number (OrcaSlicer's device id). Clear the serial to stop tracking it.</p>
+<p class="sub">Bambu prints are matched to a printer by its serial number (OrcaSlicer's device id); clear the serial to stop tracking it. PrusaLink printers are asked for their status at their address, with the password of user maker or an API key.</p>
 <ul id="printer-list" aria-label="Printers"></ul><p id="noprinters" class="empty-note">No printers yet.</p></details>
 <details id="activity" open><summary>Activity</summary>
 <p id="tracking" class="empty-note" role="status" hidden></p>
@@ -281,7 +281,7 @@ PAGE = r"""<!doctype html>
         sel.disabled = false;
         if (focused) sel.focus();
         showHint();
-        if (!r.connected) hint.textContent = "Printer not connected: showing the external spool and one AMS. " + hint.textContent;
+        if (!r.connected && !r.fixed) hint.textContent = "Printer not connected: showing the external spool and one AMS. " + hint.textContent;
       }, function (err) {
         if (mine !== token) return;
         var kept = done && same;  // a failed re-read after a completed load keeps the old options
@@ -341,14 +341,18 @@ PAGE = r"""<!doctype html>
     var spoolNote = el("p", { className: "empty-note" }, "Add a filament first.");
     box.appendChild(el("details", {}, el("summary", {}, "Add spool"), spoolNote, spoolForm));
 
-    var pName = el("input", { required: true }), pSer = el("input"), pDrv = el("select", {}, option("bambu", "Bambu"), option("prusalink", "PrusaLink"));
+    var pName = el("input", { required: true }), pSer = el("input"), pDrv = kindSelect(),
+        pHost = el("input", { placeholder: "IP address or host name" }), pAuth = authSelect(), pKey = el("input", { type: "password", autocomplete: "off" });
     var addPrinter = el("button", { type: "submit", className: "primary" }, "Add printer");
+    var pFields = { ser: field("Serial (optional)", pSer), host: field("Address", pHost), auth: field("Sign in with", pAuth), key: field("Password or API key", pKey) };
+    showKind(pDrv, pFields);
     box.appendChild(el("details", {}, el("summary", {}, "Add printer"),
       el("form", { onsubmit: function (e) {
         e.preventDefault();
-        var form = e.target;
-        send(addPrinter, "add_printer", { name: str(pName.value), driver: pDrv.value, serial: str(pSer.value) }, function () { form.reset(); refresh(); });
-      } }, field("Name", pName), field("Driver", pDrv), field("Serial (optional)", pSer), addPrinter)));
+        var form = e.target, prusa = pDrv.value === "prusalink", a = { name: str(pName.value), driver: pDrv.value };
+        if (prusa) { a.host = str(pHost.value); a[pAuth.value] = pKey.value || null; } else a.serial = str(pSer.value);
+        send(addPrinter, "add_printer", a, function () { form.reset(); pDrv.dispatchEvent(new Event("change")); refresh(); });
+      } }, field("Name", pName), field("Kind", pDrv), pFields.ser, pFields.host, pFields.auth, pFields.key, addPrinter)));
     F = { sFil: sFil, sPr: sPr, sSlot: sSlot, addSpool: addSpool, spoolForm: spoolForm, spoolNote: spoolNote };
   }
 
@@ -475,16 +479,43 @@ PAGE = r"""<!doctype html>
       field("Use this colour (otherwise none)", useCol), field("Empty spool weight (g)", tare), field("Density (g/cm³)", dens),
       field("Price per kg", price), field("Diameter (mm)", dia), b);
   }
+  // Printer kind and PrusaLink sign-in. The password or API key is write-only: the page only learns which one is set.
+  function kindSelect() { return el("select", {}, option("bambu", "Bambu"), option("prusalink", "PrusaLink")); }
+  function authSelect() { return el("select", {}, option("password", "Password (user maker)"), option("api_key", "API key")); }
+  function showKind(kind, f) {
+    function upd() { var prusa = kind.value === "prusalink"; f.ser.hidden = prusa; f.auth.hidden = f.key.hidden = !prusa; if (f.host) f.host.hidden = !prusa; }
+    kind.addEventListener("change", upd); upd();
+  }
+  var AUTH = { password: "password set", api_key: "API key set" };
+  function printerSub(p) {
+    if (p.driver === "bambu") return "Bambu" + (p.serial ? ", serial " + p.serial : ", not tracked");
+    var parts = ["PrusaLink", p.host || "no address", AUTH[p.auth] || "no password or API key"], l = p.live;
+    if (!p.host || !p.auth) parts.push("not tracked");
+    else if (l && l.error) parts.push(l.error);
+    else if (l) parts.push(!l.online ? "offline" : l.percent != null ? "printing, " + l.percent + " %" : "online, " + String(l.state || "").toLowerCase());
+    return parts.join(", ");
+  }
   function printerEditor(p) {
     var name = draft("name", el("input", { required: true, value: p.name || "" })),
+        kind = draft("kind", kindSelect()),
         ser = draft("serial", el("input", { value: p.serial || "", placeholder: "serial number" })),
-        host = draft("host", el("input", { value: p.host || "", placeholder: "IP address or host name" }));
+        host = draft("host", el("input", { value: p.host || "", placeholder: "IP address or host name" })),
+        auth = authSelect(), key = el("input", { type: "password", autocomplete: "off" });
+    if (!("kind" in S.edit.d)) kind.value = p.driver;
+    if (p.auth) auth.value = p.auth;
+    draft("auth", auth); draft("key", key);
+    function hint() { key.placeholder = auth.value === p.auth ? "set; leave empty to keep it" : "not set"; }
+    auth.addEventListener("change", hint); hint();
+    var f = { ser: field("Serial", ser), auth: field("Sign in with", auth), key: field("Password or API key", key) };
+    showKind(kind, f);
     var b = el("button", { type: "submit", className: "primary" }, "Save");
     return el("form", { onsubmit: function (e) {
       e.preventDefault();
-      // update_printer: an empty text clears that field.
-      editDone(b, "update_printer", { printer_id: p.id, name: name.value.trim(), serial: ser.value.trim(), host: host.value.trim() });
-    } }, field("Name", name), field("Serial", ser), field("Address", host), b);
+      // update_printer: an empty text clears that field; an empty password or API key keeps the stored one.
+      var a = { printer_id: p.id, name: name.value.trim(), driver: kind.value, host: host.value.trim() };
+      if (kind.value === "prusalink") { if (key.value) a[auth.value] = key.value; } else a.serial = ser.value.trim();
+      editDone(b, "update_printer", a);
+    } }, field("Name", name), field("Kind", kind), f.ser, field("Address", host), f.auth, f.key, b);
   }
   function confirmDelete(kind, id, what, note) {
     var op = kind === "filament" ? "delete_filament" : "remove_printer", args = {};
@@ -517,7 +548,7 @@ PAGE = r"""<!doctype html>
       var e = S.edit && S.edit.kind === "printer" && S.edit.id === p.id ? S.edit.mode : null;
       pl.appendChild(el("li", { className: "item" },
         el("div", { className: "head" }, el("div", { className: "grow" }, p.name,
-          el("div", { className: "sub" }, (p.driver === "bambu" ? "Bambu" : "PrusaLink") + (p.serial ? ", serial " + p.serial : ", not tracked"))),
+          el("div", { className: "sub" }, printerSub(p))),
           el("div", { className: "actions" }, editBtn("printer", p.id, "edit", "Edit"), editBtn("printer", p.id, "delete", "Delete"))),
         e === "edit" ? el("div", { className: "panel" }, printerEditor(p)) : null,
         e === "delete" ? el("div", { className: "panel" }, confirmDelete("printer", p.id, p.name,

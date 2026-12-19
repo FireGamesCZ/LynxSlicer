@@ -1,4 +1,5 @@
 import json
+import math
 import sqlite3
 from datetime import datetime, timezone
 
@@ -11,7 +12,7 @@ CREATE TABLE IF NOT EXISTS filament(
   bed_temp REAL, drying_temp REAL, drying_hours REAL, price_per_kg REAL, spool_tare_g REAL, notes TEXT);
 CREATE TABLE IF NOT EXISTS printer(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, driver TEXT NOT NULL CHECK(driver IN ('bambu','prusalink')),
-  host TEXT, serial TEXT, model TEXT, archived INTEGER NOT NULL DEFAULT 0);
+  host TEXT, serial TEXT, model TEXT, archived INTEGER NOT NULL DEFAULT 0, password TEXT, api_key TEXT);
 CREATE TABLE IF NOT EXISTS calibration(
   id INTEGER PRIMARY KEY, filament_id INTEGER NOT NULL REFERENCES filament(id),
   printer_id INTEGER NOT NULL REFERENCES printer(id), nozzle_mm REAL NOT NULL, key TEXT NOT NULL,
@@ -41,8 +42,12 @@ def connect(path):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
-    if "archived" not in {r["name"] for r in conn.execute("PRAGMA table_info(printer)")}:
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(printer)")}
+    if "archived" not in cols:
         conn.execute("ALTER TABLE printer ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")  # a database from before printers could be removed
+    for col in ("password", "api_key"):  # PrusaLink credentials (Digest password of user maker, or X-Api-Key)
+        if col not in cols:
+            conn.execute(f"ALTER TABLE printer ADD COLUMN {col} TEXT")
     return conn
 
 
@@ -180,14 +185,47 @@ def estimate_partial_g(by_layer_g, last_layer):
     return before + (by_layer_g[last_layer - 1] - before) / 2
 
 
+def estimate_percent_g(slots, percent, layer_time_s=None):
+    """{slot: grams} once `percent` of the print is done. PrusaLink reports no layer, only a percent of the print
+    time (M73 P). With layer_time_s (cumulative seconds per layer) the percent is found along the time and each slot
+    is read off its by_layer_g at that point, so a slow first layer counts as the time it takes. Without it (an older
+    plan) the point where all filaments together reach that share of their total grams is used. Either way a
+    filament used only late gets little. A slot without per-layer data gets percent of its total."""
+    f = min(max(percent, 0.0), 100.0) / 100
+    curves = {k: i.get("by_layer_g") or [] for k, i in slots.items()}
+    n = max(map(len, curves.values()), default=0)
+    pad = {k: c + c[-1:] * (n - len(c)) for k, c in curves.items() if c}
+    out = {k: f * i["total_g"] for k, i in slots.items()}
+    timed = layer_time_s and len(layer_time_s) == n and layer_time_s[-1] > 0
+    combined = list(layer_time_s) if timed else [sum(c[i] for c in pad.values()) for i in range(n)]
+    if not combined or combined[-1] <= 0:
+        return out
+    target, prev = f * combined[-1], 0.0
+    for i, cur in enumerate(combined):
+        if cur >= target:
+            t = (target - prev) / (cur - prev) if cur > prev else 1.0
+            for k, c in pad.items():
+                before = c[i - 1] if i else 0.0
+                out[k] = before + (c[i] - before) * t
+            return out
+        prev = cur
+    return out
+
+
+def percent_band_middle(percent):
+    """A reported percent means "at least this, short of the next whole percent": the middle of that band."""
+    return (percent + min(math.floor(percent) + 1, 100)) / 2
+
+
 def _slot_spool(conn, printer_id, slot):
     row = conn.execute("SELECT id FROM spool WHERE printer_id = ? AND slot = ? AND archived = 0",
                        (printer_id, slot)).fetchone()
     return row["id"] if row else None
 
 
-def finish_job(conn, job_id, state, last_layer=None):
-    """Log usage for a job. Returns the slots that had no assigned spool (the UI should ask)."""
+def finish_job(conn, job_id, state, last_layer=None, last_percent=None):
+    """Log usage for a job. Returns the slots that had no assigned spool (the UI should ask). A job that did not
+    finish is estimated from last_layer (Bambu) or else from last_percent (PrusaLink); with neither nothing is logged."""
     if state not in ("finished", "failed", "cancelled"):
         raise ValueError(f"invalid end state {state!r}")
     with conn:  # all-or-nothing: claim + usage rows commit together
@@ -198,6 +236,10 @@ def finish_job(conn, job_id, state, last_layer=None):
         plan = json.loads(conn.execute("SELECT plan_json FROM job WHERE id = ?", (job_id,)).fetchone()[0]
                           or '{"slots": {}}')
         unassigned = []
+        # At 0 % nothing was extruded yet (heating, as a Bambu cancel during PREPARE): nothing is charged.
+        by_percent = (estimate_percent_g(plan["slots"], percent_band_middle(last_percent), plan.get("layer_time_s"))
+                      if state != "finished" and last_layer is None and last_percent is not None and last_percent > 0
+                      else None)
         for slot, info in plan["slots"].items():
             spool_id = info.get("spool_id")
             if spool_id is None:
@@ -207,6 +249,8 @@ def finish_job(conn, job_id, state, last_layer=None):
                 grams, source = info["total_g"], "slicer"
             elif last_layer is not None:
                 grams, source = estimate_partial_g(info["by_layer_g"], last_layer), "estimate"
+            elif by_percent is not None:
+                grams, source = by_percent[slot], "estimate"
             else:
                 continue
             _insert(conn, "usage", dict(spool_id=spool_id, job_id=job_id, grams=grams, source=source,

@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from lynx_core import inventory as inv
@@ -375,3 +376,83 @@ class TestEditDelete(Base):
         inv.finish_job(self.c, 1, "finished")
         self.ok("remove_printer", printer_id=q)
         self.assertEqual(inv.get_printer(self.c, q)["archived"], 1)
+
+
+class TestPrusaLinkPrinter(Base):
+    SECRET = " s3cret pass "  # kept as typed, spaces included
+
+    def no_secret(self, *ops):
+        for op, args in ops:
+            self.assertNotIn("s3cret", json.dumps(self.call(op, **args)))
+
+    def test_credentials_are_write_only(self):
+        p = self.ok("add_printer", name="MK4", driver="prusalink", host="10.0.0.5", password=self.SECRET)["id"]
+        self.assertEqual(inv.get_printer(self.c, p)["password"], self.SECRET)
+        row, = self.ok("list_printers")
+        self.assertEqual((row["driver"], row["host"], row["auth"]), ("prusalink", "10.0.0.5", "password"))
+        self.assertNotIn("password", row)
+        self.assertNotIn("api_key", row)
+        fil = self.ok("add_filament", material="PLA")["id"]
+        self.ok("add_spool", filament_id=fil, initial_g=1000, printer_id=p, slot="ext")
+        inv.start_job(self.c, p, "cube", {"slots": {}})
+        self.no_secret(("list_printers", {}), ("list_spools", {}), ("list_jobs", {}), ("printer_slots", {"printer_id": p}),
+                       ("update_printer", {"printer_id": p, "name": "MK4 S"}),
+                       ("update_printer", {"printer_id": p, "password": "s3cret 2"}),
+                       ("add_printer", {"name": "x", "driver": "prusalink", "password": "s3cret\n"}))
+
+    def test_one_credential_at_a_time(self):
+        p = self.ok("add_printer", name="MK4", driver="prusalink", api_key="KEY")["id"]
+        self.assertEqual(self.ok("list_printers")[0]["auth"], "api_key")
+        self.ok("update_printer", printer_id=p, password="pw")
+        r = inv.get_printer(self.c, p)
+        self.assertEqual((r["password"], r["api_key"]), ("pw", None))
+        self.ok("update_printer", printer_id=p, name="MK4")  # not given: kept
+        self.assertEqual(inv.get_printer(self.c, p)["password"], "pw")
+        self.ok("update_printer", printer_id=p, password="")  # empty: cleared
+        self.assertIsNone(self.ok("list_printers")[0]["auth"])
+        self.err("update_printer", "not both", printer_id=p, password="a", api_key="b")
+        self.err("add_printer", "not both", name="y", driver="prusalink", password="a", api_key="b")
+
+    def test_kind_and_validators(self):
+        b = self.ok("add_printer", name="P1S", driver="bambu", serial="SN")["id"]
+        self.err("add_printer", "only a PrusaLink", name="x", driver="bambu", password="pw")
+        self.err("update_printer", "only a PrusaLink", printer_id=b, api_key="k")
+        self.err("update_printer", "must be one of", printer_id=b, driver="octoprint")
+        self.err("add_printer", "must be text", name="x", driver="prusalink", password=5)
+        self.err("add_printer", "without line breaks", name="x", driver="prusalink", password="a\nb")
+        self.err("add_printer", "200", name="x", driver="prusalink", api_key="k" * 201)
+        self.ok("update_printer", printer_id=b, driver="prusalink", host="mk4.local", password="pw")
+        r = inv.get_printer(self.c, b)
+        self.assertEqual((r["driver"], r["host"], r["password"]), ("prusalink", "mk4.local", "pw"))
+        self.ok("update_printer", printer_id=b, driver="bambu")  # back to Bambu: the secret goes
+        r = inv.get_printer(self.c, b)
+        self.assertEqual((r["driver"], r["password"], r["api_key"]), ("bambu", None, None))
+
+    def test_a_prusalink_printer_keeps_no_serial(self):
+        b = self.ok("add_printer", name="P1S", driver="bambu", serial="SN1")["id"]
+        self.ok("update_printer", printer_id=b, driver="prusalink", host="mk4.local", password="pw")
+        self.assertIsNone(inv.get_printer(self.c, b)["serial"])  # Bambu events must not find it, the serial is free
+        self.ok("add_printer", name="Other P1S", driver="bambu", serial="SN1")
+        p = self.ok("add_printer", name="MK4", driver="prusalink", serial="SN2", password="pw")["id"]
+        self.assertIsNone(inv.get_printer(self.c, p)["serial"])
+
+    def test_removed_printer_keeps_no_secret(self):
+        p = self.ok("add_printer", name="MK4", driver="prusalink", password="pw")["id"]
+        inv.start_job(self.c, p, "cube", {"slots": {}})
+        r = self.call("remove_printer", printer_id=p)
+        self.ok("remove_printer", printer_id=p, end_running=r["held_id"])
+        r = inv.get_printer(self.c, p)
+        self.assertEqual((r["archived"], r["password"]), (1, None))
+
+    def test_one_slot_and_live_state(self):
+        p = self.ok("add_printer", name="MK4", driver="prusalink", host="h", password="pw")["id"]
+        b = self.ok("add_printer", name="P1S", driver="bambu", serial="SN")["id"]
+        r = handle(self.c, {"id": 1, "op": "printer_slots", "args": {"printer_id": p}},
+                   lambda sn: {"trays": [{"slot": "ams0-0"}]})["result"]
+        self.assertEqual(([s["slot"] for s in r["slots"]], r["connected"], r["fixed"]), (["ext"], False, True))
+        self.assertNotIn("fixed", self.ok("printer_slots", printer_id=b))
+        live = {p: {"online": True, "state": "PRINTING", "percent": 42, "error": None}}
+        rows = handle(self.c, {"id": 1, "op": "list_printers"}, live=live.get)["result"]
+        self.assertEqual(rows[0]["live"]["percent"], 42)
+        self.assertNotIn("live", rows[1])  # Bambu: its state is the Device tab's
+        self.assertNotIn("live", self.ok("list_printers")[0])

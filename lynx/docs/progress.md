@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-12-15.
+Last updated: 2026-12-18.
 
 ## Where things stand
 
@@ -20,7 +20,8 @@ Last updated: 2026-12-15.
 | Per-layer statistics split by filament (C++) | done | Catch2 tests, CLI check |
 | Slice plan + "enough filament?" check | done, reviewed | unit tests; not yet seen in the app |
 | Print tracking through the host (deduct on finish, estimate on fail) | works | real P1S prints: deducted on finish (2026-12-03); a print cancelled at about layer 65 of 350 (2026-12-04) was charged an estimate of 42 g of 180 g |
-| PrusaLink status driver (`prusalink.py`): read-only polling of `/api/v1/status` and `/api/v1/job` (Digest user `maker` or `X-Api-Key`, no proxy), the same events as `bambu.py`; recorder `tools/prusalink_record.py`. Not wired into the tracker or the page yet | done, reviewed (6 rounds) | unit tests on synthetic replies built from the OpenAPI spec and Buddy/PrusaLink sources; no Prusa printer to test on |
+| PrusaLink status driver (`prusalink.py`): read-only polling of `/api/v1/status` and `/api/v1/job` (Digest user `maker` or `X-Api-Key`, no proxy), the same events as `bambu.py`; recorder `tools/prusalink_record.py` | done, reviewed (6 rounds) | unit tests on synthetic replies built from the OpenAPI spec and Buddy/PrusaLink sources; no Prusa printer to test on |
+| PrusaLink tracking: printer kind is the existing `printer.driver`; `password` / `api_key` columns (added on connect to older databases), write-only on the page (`auth` says which is set; cleared on removal or a switch to Bambu); `watch.Listeners` runs one `prusalink.listen` thread per printer with an address and a credential, restarted on change, stopped on removal; `Tracker.prusalink_event` starts, finishes and estimates; the printer editor has kind, address and sign-in. The plug-in starts the listeners from `on_load` through `orca.host.ui.call_after` (C++, ours), syncs them after each printer edit, stops them on unload, and hands each event to the tracker on the UI thread with `call_after` | done, not reviewed | unit tests: estimate math, migration, ui_api ops and that no secret comes back, tracker flows through the real driver with a scripted poller (finish, cancel at 40 %, lost at 99 %, late end, offline gap, restart), listener permission refusals; Catch2: `call_after` from a worker runs on the main thread as the plug-in, once, not after unload; runtime network approval saved per host; headless run 2026-12-18 against a fake PrusaLink server (Digest `maker`): on start the app asked once for `http://127.0.0.1/*` (requests only) and once for threads (rerun 2026-12-18 after review round 1: same result), then polled status and job without another prompt, and the tracker recorded `cube.bgcode` as finished (no plan: manual entry); after a restart, no prompt and polling resumed |
 | Host API `device_status`, `slice_statistics`; plate index in events | done, reviewed | builds; not exercised in the app |
 | Plug-in shipped with the app, installed at start-up | done, reviewed | Catch2 tests; headless run 2026-11-26: installed into a fresh datadir, enabled, Spools tab renders |
 | AMS: filament -> tray mapping of a sent job reaches the plug-in (`slot_mapping` on `PrintJobStarted`) | works | real P1S + AMS print 2026-12-03, two filaments (`ams0-0`, `ams0-1`): plan had `slot_mapping`, each spool charged its own grams; job name from the printer matched the sent name |
@@ -108,7 +109,51 @@ Last updated: 2026-12-15.
 
 - The plug-in host hands `on_message` a parsed dict, not a JSON string.
 - Page handlers run on the UI thread; lifecycle events run on the thread that fired them
-  (`PrintJobStarted` on a worker). SQLite and `post_message` only from the UI thread.
+  (`PrintJobStarted` and `UploadStarted` on a worker). SQLite only from the UI thread (the plug-in's one
+  connection). `post_message` itself is thread-safe in the host (`PagesPluginCapability` takes a mutex and the
+  page `CallAfter`s), but before the tab is first shown there is no page and the message is dropped.
+- `orca.host.ui.call_after(fn)` (ours, `PluginHostUi.cpp`) is how a plug-in thread reaches the UI thread: it queues
+  `fn` with `wxTheApp->CallAfter` and returns True, or False when the plug-in is unloading or the app is closing. `fn`
+  runs once under the GIL, in the plug-in's audit scope (plug-in key and capability of the caller), exceptions logged.
+  Its lifetime is the "call_after lifetime" bullet below. Stock OrcaSlicer has no `call_after`: there the plug-in logs one
+  line and does not poll PrusaLink printers.
+- Permissions: the plug-in declares none (a declared `threading` would prompt every Bambu-only user and a No would
+  stop the plug-in loading). For a PrusaLink printer with an address and a credential, `Listeners.sync` (UI thread)
+  first raises the poll's own audit event (`sys.audit("urllib.Request", ...)`) so the host asks there, modally, and
+  then starts the thread (the threading prompt, once). Our `PluginAuditManager` change asks for and saves an http(s)
+  request as the request grant `scheme://host/*`: requests to every path and port of that host, but no raw socket
+  (a declared `scheme://host` keeps covering sockets); upstream saves the exact URL, which would have asked once per
+  path. The prompt has its own wording for it. A No is shown on the printer ("not allowed") and asked again after the
+  printer is edited and saved (`sync(retry=...)`) or the app restarts. A grant removed later ends that printer's
+  listener with the same message (the driver ends on any `PermissionError` instead of treating it as offline).
+- `call_after` lifetime: each call records its plug-in instance (a generation per key, moved on by
+  `PluginHostUi::plugin_unloading`, which `PluginManager::unload_plugin` calls at once, and by a load that does not
+  commit); a call of an earlier instance is dropped when it would run. The retirement and the unload mark are taken
+  inside the `PluginManager` lock that clears the loaded state, and the owner's state is read in one query
+  (`plugin_load_phase`), so neither an overlapping load nor a load committing between two queries loses a call. Calls queued while the plug-in loads are
+  parked and posted by the load worker (`PluginHostUi::plugin_load_finished`, before it releases the load slot), so
+  nothing polls. Unload (`plugin_unloading`) disables the calls bound so far and marks the point a later UI teardown of that key
+  stops at, so a reload's calls survive the old instance's posted teardown. Not covered: a thread of the old
+  instance still running after its `on_unload` and calling during the next load is taken for the new instance.
+- Listeners: `sync` marks printers being asked about; a sync nested in the modal prompt records the latest rows and
+  retries, and once the prompt is answered a printer removed or changed meanwhile is not started with its old
+  settings (the latest rows are synced again). A listener whose thread has ended (wrong password, revoked grant, an
+  error) is restarted on the next sync.
+- The Plugins dialog's Permissions tab accepts and keeps `scheme://host/*` (request-only) network entries, and its
+  guidance says which entries cover sockets.
+- Print host uploads: `UploadStarted`/`UploadFinished` carry `upload_name` (ours), the file's name on the printer. The
+  tracker pends the plan for exactly that file: a PrusaLink job takes it only when its file name is the same
+  (extension and case aside); an unknown name never matches. The pending upload is not bound to a printer (the
+  upload names none): the first matching PrusaLink job on any printer within 30 minutes takes it. With "slice all"
+  on a multi-plate project the pending plan is the plate sliced last, not necessarily the uploaded one. A job
+  cancelled or lost at 0 % (heating) is charged nothing.
+- PrusaLink's percent is of the print time (M73 P): plans keep `layer_time_s` (cumulative layer times from the
+  statistics), and a cancel or loss is read off the layers at that share of the time; plans from before fall back
+  to the share of the grams.
+- Orca's print host upload (PrusaLink, OctoPrint, ...) fires `UploadStarted` with the temporary file's name
+  (`.LynxSlicer.upload.xxxx`), no printer and no plate; `upload_name` is the name on the printer. The tracker pends
+  the plan of the plate sliced last, and a print whose file name equals `upload_name` (extension and case aside)
+  takes it.
 - `PrintStateChanged` fires on state changes (and on a new job id), not per layer. The
   layer is read with `device_status` at that moment; when the printer gives none, the
   plug-in asks for manual entry instead of guessing.
@@ -234,13 +279,17 @@ Not done yet:
   folder was copied (presets, login, Spools database); Moonraker still reads thumbnails and metadata
   from our G-code (it now says "generated by LynxSlicer").
 - Layout: done (docs/HLSD/lynx-layout.md); the optional tree-left / page-right arrangement in the tabs is not.
-- PrusaLink: wire `prusalink.py` into the tracker and the Spools page (printer address and password per printer;
-  charge a cancelled or lost print from its last percent). Proposal from the driver's author: give
-  `inventory.finish_job` a `last_percent`; turn it into grams along the plan's cumulative `by_layer_g` (early
-  layers are heavy, so percent of grams beats percent of layers; fallback `percent/100 * total`), charging the
-  middle of the band up to the next whole percent, source `estimate`; a `job_lost` at 99 % or more with little
-  time left asks "finished?" instead of charging; follow the driver's events, not raw job ids (MK3 changes the
-  id within one print).
+- PrusaLink, as built: finished = the full plan; cancelled or lost = `finish_job(last_percent=)`, the middle of
+  the band up to the next whole percent, as a share of the print time along `layer_time_s`, each filament read off
+  its `by_layer_g` there (an older plan without layer times: as a share of all the plan's grams, where the summed
+  cumulative `by_layer_g` reaches it); a `job_lost` at 99 % or more with at most 5 minutes left (or unknown) charges
+  nothing and asks "did it finish?" with the full use per slot (with no plan: "usage unknown"); a percent unknown
+  (app restarted before the end) asks. A late end with a job id ends only a running job stored with that id. Ends that are not late follow the driver's open job
+  (MK3 id changes); a late end with no job id ends the printer's only running job, with an id only that job.
+  One spool holder per PrusaLink printer (`ext`); MMU3 and XL tools are not modelled. Credentials are stored in
+  `spools.sqlite3` in the plug-in's storage: the host has no secret store, and every plug-in can read the data
+  folder. Not done: a real Prusa printer; the page does not refresh a printer's live state by itself (it shows the
+  last poll when the printer list is loaded); the printer editor not clicked through in the app.
 - Multi-account Bambu (see the handoff above).
 - macOS packaging rule for the plug-in is written but untested.
 

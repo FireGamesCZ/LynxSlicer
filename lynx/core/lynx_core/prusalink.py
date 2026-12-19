@@ -172,20 +172,31 @@ def events(prev: dict, new: dict) -> list[dict]:
 NO_PROXY = urllib.request.ProxyHandler({})
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A printer does not redirect a poll; following one would hand the API key to another host."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None  # the 3xx surfaces as an HTTPError
+
+
+def base_url(host):
+    """The URL a printer address is polled at: http:// unless the address names a scheme, no trailing slash."""
+    return (host if "://" in host else "http://" + host).rstrip("/")
+
+
 class Poller:
     """GETs against one printer. credentials: {"api_key": ...} or {"password": ..., "user": "maker"}."""
 
     def __init__(self, host, credentials, timeout=5.0):
-        self.base = host if "://" in host else "http://" + host
-        self.base = self.base.rstrip("/")
+        self.base = base_url(host)
         self.timeout, self.headers = timeout, {"Accept": "application/json"}
         if credentials.get("api_key"):
             self.headers["X-Api-Key"] = credentials["api_key"]
-            self.opener = urllib.request.build_opener(NO_PROXY)
+            self.opener = urllib.request.build_opener(NO_PROXY, NoRedirect)
         else:
             mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()  # the realm differs between firmwares
             mgr.add_password(None, self.base, credentials.get("user") or DEFAULT_USER, credentials["password"])
-            self.opener = urllib.request.build_opener(NO_PROXY, urllib.request.HTTPDigestAuthHandler(mgr))
+            self.opener = urllib.request.build_opener(NO_PROXY, NoRedirect, urllib.request.HTTPDigestAuthHandler(mgr))
         self._job = None  # last /api/v1/job reply, reused while its id is the status job id
 
     def get(self, path):
@@ -223,7 +234,8 @@ class Poller:
 
 def listen(host, credentials, on_event, on_state=None, interval=5.0, stop=None, poller=None, sleep=None):
     """Blocking until stop (a threading.Event) is set. on_event(event) per event, on_state(state) per poll.
-    Offline polls leave the job open; AuthError and Unsupported end the loop."""
+    Offline polls leave the job open; AuthError, Unsupported and any other PermissionError (the plug-in host
+    denying network access) end the loop."""
     poller = poller or Poller(host, credentials)
     sleep = sleep or (stop.wait if stop else time.sleep)  # stop.wait: a stop request ends the wait at once
     state, offline = {}, False
@@ -231,7 +243,7 @@ def listen(host, credentials, on_event, on_state=None, interval=5.0, stop=None, 
         try:
             status, job = poller.poll()
             offline = False
-        except (AuthError, Unsupported):
+        except (PermissionError, Unsupported):  # AuthError, or the host refusing the plug-in network access
             raise
         except (OSError, ValueError) as e:  # URLError, timeout, refused, bad JSON
             if not offline:

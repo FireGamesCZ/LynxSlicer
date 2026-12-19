@@ -77,6 +77,15 @@ def _color(name, v):
     return v.upper()
 
 
+def _secret(name, v):
+    """A password or API key: kept as typed (no strip), never echoed back."""
+    if not isinstance(v, str):
+        raise Bad(f"{name} must be text")
+    if len(v) > 200 or any(ord(c) < 32 for c in v):
+        raise Bad(f"{name} must be at most 200 characters, without line breaks")
+    return v
+
+
 def _driver(name, v):
     if v not in DRIVERS:
         raise Bad(f"{name} must be one of: {', '.join(DRIVERS)}")
@@ -173,25 +182,64 @@ def delete_filament(conn, filament_id):
     return {"id": filament_id}
 
 
-def list_printers(conn):
-    return [_row(r) for r in inv.list_printers(conn)]
+SECRETS = ("password", "api_key")
 
 
-def add_printer(conn, name, driver, host=None, serial=None, model=None):
+def _printer_out(r, live=None):
+    """A printer for the page: the credentials are write-only, only which one is set goes out."""
+    out = {k: r[k] for k in r.keys() if k not in SECRETS}
+    out["auth"] = "api_key" if r["api_key"] else "password" if r["password"] else None
+    if live and r["driver"] == "prusalink":
+        out["live"] = live(r["id"])
+    return out
+
+
+def list_printers(conn, live=None):
+    """live: printer id -> the PrusaLink listener's last poll (watch.Listeners.live), None outside the app."""
+    return [_printer_out(r, live) for r in inv.list_printers(conn)]
+
+
+def _credentials(password, api_key):
+    """At most one credential; setting one clears the other. None: neither given, leave both alone."""
+    if password and api_key:
+        raise Bad("give a password or an API key, not both")
+    if password:
+        return {"password": password, "api_key": None}
+    if api_key:
+        return {"api_key": api_key, "password": None}
+    return {k: None for k, v in dict(password=password, api_key=api_key).items() if v == ""}  # "" clears
+
+
+def add_printer(conn, name, driver, host=None, serial=None, model=None, password=None, api_key=None):
     if not name:
         raise Bad("name is required")
+    if driver == "bambu" and (password or api_key):
+        raise Bad("only a PrusaLink printer takes a password or an API key")
+    creds = _credentials(password, api_key)
     return {"id": inv.add_printer(conn, name=name, driver=driver, host=host or None,
-                                  serial=serial or None, model=model or None)}
+                                  serial=(serial or None) if driver == "bambu" else None, model=model or None,
+                                  **creds)}  # a PrusaLink printer has no serial: Bambu events match printers by it
 
 
-def update_printer(conn, printer_id, name=None, serial=None, host=None, model=None):
-    _live_printer(conn, printer_id)
+def update_printer(conn, printer_id, name=None, serial=None, host=None, model=None, driver=None, password=None,
+                   api_key=None):
+    """password / api_key: None leaves the stored one, "" clears it, a value replaces both."""
+    p = _live_printer(conn, printer_id)
     if name is not None and not name:
         raise Bad("name is required")
+    if (driver or p["driver"]) == "bambu" and (password or api_key):
+        raise Bad("only a PrusaLink printer takes a password or an API key")
     if serial and conn.execute("SELECT 1 FROM printer WHERE serial = ? AND id != ? AND archived = 0", (serial, printer_id)).fetchone():
         raise Bad(f"another printer already has serial {serial}")
     # an empty text clears the field; None (not given) leaves it alone
     given = {k: v or None for k, v in dict(name=name, serial=serial, host=host, model=model).items() if v is not None}
+    if driver is not None and driver != p["driver"]:
+        given["driver"] = driver
+    given.update(_credentials(password, api_key))
+    if given.get("driver") == "bambu":
+        given.update(password=None, api_key=None)  # a Bambu printer keeps no PrusaLink secret
+    elif given.get("driver") == "prusalink":
+        given["serial"] = None  # hidden on the page, but Bambu events would still find the printer by it
     if not given:
         raise Bad("nothing to change")
     with conn:
@@ -216,7 +264,8 @@ def remove_printer(conn, printer_id, end_running=None):
     with conn:
         conn.execute("UPDATE spool SET printer_id = NULL, slot = NULL WHERE printer_id = ?", (printer_id,))
         if history:  # hidden, not deleted: jobs and calibrations keep referring to it
-            conn.execute("UPDATE printer SET archived = 1, serial = NULL WHERE id = ?", (printer_id,))
+            conn.execute("UPDATE printer SET archived = 1, serial = NULL, password = NULL, api_key = NULL WHERE id = ?",
+                         (printer_id,))  # a removed printer keeps no secret
         else:
             conn.execute("DELETE FROM printer WHERE id = ?", (printer_id,))
     return {"id": printer_id}
@@ -381,14 +430,17 @@ def printer_slots(conn, printer_id, device_status=None):
     status = device_status(printer["serial"]) if device_status and printer["serial"] else None
     status = status if status and status.get("connected", True) else None  # offline: trays are only the external one
     trays = {t["slot"]: t for t in (status or {}).get("trays") or []}
-    names = list(trays) if trays else ["ext"] + [f"ams0-{i}" for i in range(4)]
+    prusa = printer["driver"] == "prusalink"
+    if prusa:  # one spool holder; the MMU3 and XL tools are not modelled
+        status, trays = None, {}
+    names = ["ext"] if prusa else list(trays) if trays else ["ext"] + [f"ams0-{i}" for i in range(4)]
     if "ext" not in names:
         names.insert(0, "ext")
     used = [r["slot"] for r in conn.execute("SELECT slot FROM spool WHERE printer_id = ? AND archived = 0"
                                             " AND slot IS NOT NULL ORDER BY slot", (printer_id,))]
     names += [n for n in used if n not in names]  # a slot in use stays selectable even if not reported now
-    return {"connected": status is not None,
-            "slots": [dict(slot=n, label=slot_label(n), hint=_slot_hint(n, trays.get(n) if status else None),
+    return {"connected": status is not None, **({"fixed": True} if prusa else {}),
+            "slots": [dict(slot=n, label=slot_label(n), hint="" if prusa else _slot_hint(n, trays.get(n) if status else None),
                            spool_id=inv._slot_spool(conn, printer_id, n)) for n in names]}
 
 
@@ -403,10 +455,10 @@ OPS = {
                                                density_g_cm3=_pos, price_per_kg=_nonneg), ("filament_id",)),
     "delete_filament": (delete_filament, dict(filament_id=_id), ("filament_id",)),
     "list_printers": (list_printers, {}, ()),
-    "add_printer": (add_printer, dict(name=_text, driver=_driver, host=_text, serial=_text, model=_text),
-                    ("name", "driver")),
-    "update_printer": (update_printer, dict(printer_id=_id, name=_text, serial=_text, host=_text, model=_text),
-                       ("printer_id",)),
+    "add_printer": (add_printer, dict(name=_text, driver=_driver, host=_text, serial=_text, model=_text,
+                                      password=_secret, api_key=_secret), ("name", "driver")),
+    "update_printer": (update_printer, dict(printer_id=_id, name=_text, serial=_text, host=_text, model=_text,
+                                            driver=_driver, password=_secret, api_key=_secret), ("printer_id",)),
     "remove_printer": (remove_printer, dict(printer_id=_id, end_running=_id), ("printer_id",)),
     "list_jobs": (list_jobs, {}, ()),
     "printer_slots": (printer_slots, dict(printer_id=_id), ("printer_id",)),
@@ -426,7 +478,7 @@ OPS = {
 NULLABLE_OPS = {"update_filament"}
 
 
-def _dispatch(conn, message, device_status=None):
+def _dispatch(conn, message, device_status=None, live=None):
     if not isinstance(message, dict):
         raise Bad("request must be an object")
     op, args = message.get("op"), message.get("args", {})
@@ -449,14 +501,17 @@ def _dispatch(conn, message, device_status=None):
              if v is not None or keep_none}
     if func is printer_slots:
         clean["device_status"] = device_status
+    if func is list_printers:
+        clean["live"] = live
     return func(conn, **clean)
 
 
-def handle(conn, message, device_status=None):
-    """device_status: the host's serial -> status function, for printer_slots; None outside the app."""
+def handle(conn, message, device_status=None, live=None):
+    """device_status: the host's serial -> status function, for printer_slots; live: printer id -> PrusaLink
+    state, for list_printers. Both None outside the app."""
     rid = message.get("id") if isinstance(message, dict) else None
     try:
-        return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status)}
+        return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status, live)}
     except Conflict as e:
         return {"id": rid, "ok": False, "error": str(e), "conflict": True, "held_id": e.held_id,
                 "arg": e.arg, "action": e.action}

@@ -35,6 +35,14 @@ class TestPlan(unittest.TestCase):
         p = plan_from_statistics(stats([(1, 1), (2, 2)], [layer(1, f1=1), layer(0)]))["slots"]["2"]
         self.assertEqual(p["by_layer_g"], [0, 2])
 
+    def test_cumulative_layer_time_when_every_layer_has_one(self):
+        timed = [{**layer(1, f1=1), "time": 10.5}, {**layer(2, f1=2), "time": 4}]
+        self.assertEqual(plan_from_statistics(stats([(1, 3.0)], timed))["layer_time_s"], [10.5, 14.5])
+        timed[1].pop("time")  # one layer without a time: none kept, the estimate falls back to grams
+        self.assertNotIn("layer_time_s", plan_from_statistics(stats([(1, 3.0)], timed)))
+        self.assertEqual(remap_plan(plan_from_statistics(stats([(1, 3.0)], [{**layer(3, f1=3), "time": 2}])),
+                                    {"1": "ext"})["layer_time_s"], [2])
+
     def test_old_format(self):
         old = {"summary": {"filaments": [{"id": 1, "weight": 3}]}, "layers": [{"weight": 1}, {"weight": 2}]}
         self.assertEqual(plan_from_statistics(old)["slots"]["1"]["by_layer_g"], [1, 3])

@@ -1,4 +1,7 @@
-"""OrcaSlicer statistics JSON -> inventory plan: {"slots": {key: {"total_g", "by_layer_g"}}}."""
+"""OrcaSlicer statistics JSON -> inventory plan: {"slots": {key: {"total_g", "by_layer_g"}}, "layer_time_s"}.
+
+layer_time_s (cumulative seconds per layer) is missing from plans made before it, or when the statistics give no
+layer times."""
 
 
 def plan_from_statistics(stats):
@@ -31,7 +34,16 @@ def plan_from_statistics(stats):
         if cumulative:
             cumulative[-1] = total
         slots[key] = {"total_g": total, "by_layer_g": [round(c, 4) for c in cumulative]}
-    return {"slots": slots}
+    plan = {"slots": slots}
+    # Cumulative print time per layer: a percent of the print time (PrusaLink's M73 P) maps to a layer through it.
+    times = [layer.get("time") for layer in layers]
+    if times and all(isinstance(t, (int, float)) and t >= 0 for t in times) and sum(times) > 0:
+        running, cumulative = 0.0, []
+        for t in times:
+            running += t
+            cumulative.append(round(running, 3))
+        plan["layer_time_s"] = cumulative
+    return plan
 
 
 def _merge(a, b):
