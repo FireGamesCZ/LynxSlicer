@@ -239,16 +239,10 @@ State on `lynx` after this push:
   a stale package from 2026-12-15 12:25. The legend commit and the canvas view buttons are NOT installed
   yet (the app was running).
 - Committed and reviewed: preview legend on the top left, right of the plate list (`8a8af4a8f1`).
-- Committed, review NOT finished: the 3D | Preview switch moved from the top bar into the canvas,
-  bottom-left above the navigator (`GLCanvas3D::_render_view_switch`, icons
-  `resources/images/canvas_view_*.svg`, `LynxSettingsTabs::select_view`). Built and checked headless:
-  `widget_click` on Preview/3D switches pages, Prepare stays highlighted. Next: run the three reviews
-  (Opus, Sonnet, Haiku) on that commit, fix, then install. Not checked: dark mode icons, Windows DPI.
-  Sonnet's review (done) found: with the 3D navigator hidden, the section-view panel opens upward from
-  x=10 and covers the switch (fix: raise `section_panel_pos.y` by the switch height + spacing when
-  `view_switch_shown()` and the navigator is off); and `_u8L("3D")` in `_render_view_switch` lost its
-  `// TRN 3D view of the plate, as opposed to the sliced preview` comment. Opus and Haiku reviews were
-  stopped (weekly limit) and still need to run.
+- 3D | Preview switch in the canvas, bottom-left above the navigator (`GLCanvas3D::_render_view_switch`,
+  icons `resources/images/canvas_view_*.svg`, `LynxSettingsTabs::select_view`): reviewed in four rounds
+  and fixed (`c3bf12a0b8`, 2026-12-18); clicked both ways headless on the laptop. Not checked: dark mode
+  icons, Windows DPI. Not installed on the desktop yet.
 - Owner feedback 2026-12-17 on the build: 3D|Preview location should be PrusaSlicer's (done above);
   legend on the left (done); preset edit button, option search, Edit Filament flow all work; the Bambu
   "debugger found" dialog did not come back.
