@@ -14,6 +14,9 @@
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/PluginAuditManager.hpp>
+#include <slic3r/plugin/host/PluginHostUi.hpp>
+#include <wx/app.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
@@ -29,6 +32,7 @@
 #include <pybind11/gil.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
+#include <pybind11/embed.h>
 
 #include <algorithm>
 #include <chrono>
@@ -36,6 +40,7 @@
 #include <cstddef>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include <string>
 #include <thread>
@@ -44,6 +49,7 @@
 
 using namespace Slic3r;
 namespace fs = boost::filesystem;
+namespace py = pybind11;
 
 // Plugin load/unload lifecycle: discovery -> load -> capability materialization -> enable/disable
 // -> unload.
@@ -745,6 +751,335 @@ TEST_CASE("Unloading a plugin drops the package and its capabilities", "[PluginL
     const PluginDescriptor descriptor = descriptor_of(manager, "Echo_Plugin");
     CHECK(descriptor.plugin_key == "Echo_Plugin");
     CHECK(capabilities_of(manager, "Echo_Plugin").empty());
+}
+
+// Lynx: orca.host.ui.call_after. A plain wxApp stands in for the app; its pending events are what the main loop
+// would run. The guard removes it again, so later test cases see no wxApp, as before.
+struct ScopedPlainWxApp
+{
+    bool owned = wxTheApp == nullptr;
+    ScopedPlainWxApp()
+    {
+        if (owned)
+            wxApp::SetInstance(new wxApp);
+    }
+    ~ScopedPlainWxApp()
+    {
+        if (!owned)
+            return;
+        wxAppConsole* app = wxTheApp;
+        app->ProcessPendingEvents();
+        wxApp::SetInstance(nullptr);
+        delete app;
+    }
+    ScopedPlainWxApp(const ScopedPlainWxApp&)            = delete;
+    ScopedPlainWxApp& operator=(const ScopedPlainWxApp&) = delete;
+};
+
+// A plugin whose capability queues a call from on_load(), then waits for the test's go-ahead.
+const char* const CALL_AFTER_PLUGIN_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Call After Plugin"
+# description = "call_after fixture"
+# author = "tests"
+# version = "1.0"
+# ///
+import orca
+import call_after_probe as probe
+
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Echo"
+
+    def execute(self, ctx):
+        return orca.ExecutionResult.success()
+
+    def on_load(self):
+        n = probe.loads = probe.loads + 1
+        probe.queued.append(orca.host.ui.call_after(lambda: probe.calls.append("load %d" % n)))
+        probe.parked.set()
+        probe.release.wait(30)
+
+@orca.plugin
+class CallAfterPackage(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(Echo)
+)PY";
+
+// The probe module the fixture plugin imports, and its lists read back as text.
+struct CallAfterProbe
+{
+    std::optional<py::module_> probe;
+    CallAfterProbe()
+    {
+        py::gil_scoped_acquire gil;
+        py::dict globals;
+        py::exec(R"PY(
+import sys, threading, types
+probe = types.ModuleType("call_after_probe")
+probe.loads, probe.queued, probe.calls = 0, [], []
+probe.parked, probe.release = threading.Event(), threading.Event()
+sys.modules["call_after_probe"] = probe
+)PY", globals);
+        probe.emplace(globals["probe"].cast<py::module_>());
+    }
+    ~CallAfterProbe()
+    {
+        py::gil_scoped_acquire gil;
+        py::module_::import("sys").attr("modules").attr("pop")("call_after_probe", py::none());
+        probe.reset();
+    }
+    std::string text(const char* name) const
+    {
+        py::gil_scoped_acquire gil;
+        return py::str(probe->attr(name)).cast<std::string>();
+    }
+    void set(const char* event) const
+    {
+        py::gil_scoped_acquire gil;
+        probe->attr(event).attr("set")();
+    }
+    bool wait(const char* event) const
+    {
+        py::gil_scoped_acquire gil;
+        return probe->attr(event).attr("wait")(30).cast<bool>();
+    }
+};
+
+// Runs the main loop's pending events until `done` or about five seconds.
+template<typename Done>
+void pump_until(Done done)
+{
+    for (int i = 0; i < 500 && !done(); ++i) {
+        wxTheApp->ProcessPendingEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+TEST_CASE("A call queued with call_after from a worker runs once on the main thread as its plugin, and not after unload",
+          "[PluginLifecycle][PluginHost][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedPlainWxApp app;
+
+    ScopedDataDir data_dir_guard("lifecycle-call-after");
+    write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
+    // A file no plugin may open, wherever it is: the callback can open it only if it ran unattributed.
+    const fs::path denied = data_dir_guard.dir / "OrcaSlicer.conf";
+    std::ofstream(denied.string()) << "x";
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "Echo_Plugin", error));
+
+    std::optional<py::dict> held; // made and dropped under the GIL
+    unsigned long           main_ident = 0;
+    {
+        py::gil_scoped_acquire gil;
+        held.emplace();
+    }
+    py::dict& globals = *held;
+    {
+        py::gil_scoped_acquire gil;
+        globals["DENIED"] = denied.string();
+        py::exec(R"PY(
+import threading
+import orca
+calls = []
+def record():
+    try:
+        open(DENIED).close()
+        calls.append(("opened", threading.get_ident()))
+    except PermissionError:
+        calls.append(("denied", threading.get_ident()))
+def boom():
+    raise RuntimeError("raised on purpose")
+)PY", globals);
+        main_ident = PyThread_get_thread_ident();
+    }
+
+    // Queues each named callable from a worker thread, as a plugin's own thread would.
+    const auto queue_from_worker = [&globals](std::vector<std::string> names) {
+        std::vector<bool> queued;
+        std::thread worker([&]() {
+            py::gil_scoped_acquire   gil;
+            ScopedPluginAuditContext audit("Echo_Plugin");
+            py::object call_after = py::module_::import("orca").attr("host").attr("ui").attr("call_after");
+            for (const std::string& name : names)
+                queued.push_back(call_after(globals[name.c_str()]).cast<bool>());
+        });
+        worker.join();
+        return queued;
+    };
+    const auto calls = [&globals]() {
+        py::gil_scoped_acquire gil;
+        return py::len(globals["calls"]);
+    };
+
+    CHECK(queue_from_worker({"boom", "record"}) == std::vector<bool>{true, true});
+    CHECK(calls() == 0); // nothing runs before the main loop does
+    wxTheApp->ProcessPendingEvents();
+    REQUIRE(calls() == 1); // the raising callback was logged and did not stop the next one
+    {
+        py::gil_scoped_acquire gil;
+        const py::tuple call = globals["calls"][py::int_(0)];
+        CHECK(call[0].cast<std::string>() == "denied");
+        CHECK(call[1].cast<unsigned long>() == main_ident);
+    }
+    wxTheApp->ProcessPendingEvents();
+    CHECK(calls() == 1); // once only
+
+    // Queued, then the plugin unloads before the main loop runs: the call is dropped.
+    CHECK(queue_from_worker({"record"}) == std::vector<bool>{true});
+    REQUIRE(manager.unload_plugin("Echo_Plugin"));
+    wxTheApp->ProcessPendingEvents();
+    CHECK(calls() == 1);
+    // And an unloaded plugin's call is refused outright.
+    CHECK(queue_from_worker({"record"}) == std::vector<bool>{false});
+    wxTheApp->ProcessPendingEvents();
+    CHECK(calls() == 1);
+
+    py::gil_scoped_acquire gil;
+    held.reset();
+}
+
+TEST_CASE("A call queued with call_after while its plugin loads waits, without polling, until the load has finished",
+          "[PluginLifecycle][PluginHost][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedPlainWxApp app;
+    CallAfterProbe   probe;
+
+    ScopedDataDir data_dir_guard("lifecycle-call-after-load");
+    write_plugin(data_dir_guard, "Call_After_Plugin", CALL_AFTER_PLUGIN_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    manager.load_plugin("Call_After_Plugin", /*skip_deps=*/true);
+    REQUIRE(probe.wait("parked"));
+    CHECK(probe.text("queued") == "[True]");
+    // The load has not finished: the main loop has nothing to run, and returns (a re-posting call would spin it).
+    wxTheApp->ProcessPendingEvents();
+    CHECK(probe.text("calls") == "[]");
+
+    probe.set("release");
+    std::string error;
+    REQUIRE(manager.wait_for_plugin_load("Call_After_Plugin", std::chrono::seconds(120), error));
+    // The load worker posts the parked call before it releases the load: one turn of the main loop runs it.
+    wxTheApp->ProcessPendingEvents();
+    CHECK(probe.text("calls") == "['load 1']");
+    wxTheApp->ProcessPendingEvents();
+    CHECK(probe.text("calls") == "['load 1']");
+    manager.unload_plugin("Call_After_Plugin");
+}
+
+TEST_CASE("A reload's call_after survives the old instance's teardown reaching the main thread later",
+          "[PluginLifecycle][PluginHost][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedPlainWxApp app;
+    CallAfterProbe   probe;
+    probe.set("release");
+
+    ScopedDataDir data_dir_guard("lifecycle-call-after-reload");
+    write_plugin(data_dir_guard, "Call_After_Plugin", CALL_AFTER_PLUGIN_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    // As the app does: unload tears the plugin's UI down on the main thread (shutdown drops the subscription).
+    manager.subscribe_on_unload_callback(PluginHostUi::close_windows_for_plugin);
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_and_wait(manager, "Call_After_Plugin", error));
+    pump_until([&] { return probe.text("calls") == "['load 1']"; });
+    REQUIRE(probe.text("calls") == "['load 1']");
+
+    // A call of the first instance, from one of its threads, is still queued when the plugin is reloaded.
+    std::thread([&probe]() {
+        py::gil_scoped_acquire   gil;
+        ScopedPluginAuditContext audit("Call_After_Plugin");
+        py::module_::import("orca").attr("host").attr("ui").attr("call_after")(
+            py::eval("lambda: __import__('call_after_probe').calls.append('old')"));
+    }).join();
+    // Unloaded off the main thread, the teardown is posted; the reload's on_load queues its call before it runs.
+    std::thread([&manager]() { manager.unload_plugin("Call_After_Plugin"); }).join();
+    REQUIRE(load_and_wait(manager, "Call_After_Plugin", error));
+    pump_until([&] { return probe.text("calls") == "['load 1', 'load 2']"; });
+    // The reload's call ran; the first instance's never does.
+    CHECK(probe.text("calls") == "['load 1', 'load 2']");
+    manager.unload_plugin("Call_After_Plugin");
+}
+
+TEST_CASE("A load that overlaps the previous instance's unload keeps its call_after", "[PluginLifecycle][PluginHost][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedPlainWxApp app;
+    CallAfterProbe   probe;
+    probe.set("release");
+
+    ScopedDataDir data_dir_guard("lifecycle-call-after-overlap");
+    write_plugin(data_dir_guard, "Call_After_Plugin", CALL_AFTER_PLUGIN_SOURCE);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "Call_After_Plugin", error));
+
+    // Unload and load race on two threads; whichever instance is loaded at the end has run its on_load call.
+    for (int round = 0; round < 8; ++round) {
+        std::thread unloader([&manager]() { manager.unload_plugin("Call_After_Plugin"); });
+        std::thread loader([&manager]() { manager.load_plugin("Call_After_Plugin", /*skip_deps=*/true); });
+        unloader.join();
+        loader.join();
+        manager.wait_for_all_plugin_loads();
+        if (!manager.is_plugin_loaded("Call_After_Plugin"))
+            REQUIRE(load_and_wait(manager, "Call_After_Plugin", error));
+        const std::string latest = "'load " + probe.text("loads") + "'";
+        pump_until([&] { return probe.text("calls").find(latest) != std::string::npos; });
+        INFO("round " << round << ", calls " << probe.text("calls"));
+        CHECK(probe.text("calls").find(latest) != std::string::npos);
+    }
+    manager.unload_plugin("Call_After_Plugin");
+}
+
+TEST_CASE("A call_after queued by a load that fails is dropped, and a later load's runs",
+          "[PluginLifecycle][PluginHost][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    ScopedPlainWxApp app;
+    CallAfterProbe   probe;
+    probe.set("release");
+
+    ScopedDataDir data_dir_guard("lifecycle-call-after-failed");
+    std::string   source = CALL_AFTER_PLUGIN_SOURCE;
+    // The first load raises after on_load queued its call: on_load itself fails the load.
+    const std::string body = "        probe.release.wait(30)\n";
+    source.replace(source.find(body), body.size(), body + "        if probe.loads == 1:\n            raise RuntimeError('first load fails')\n");
+    write_plugin(data_dir_guard, "Call_After_Plugin", source);
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    CHECK_FALSE(load_and_wait(manager, "Call_After_Plugin", error));
+    CHECK_FALSE(manager.is_plugin_loaded("Call_After_Plugin"));
+    wxTheApp->ProcessPendingEvents();
+    CHECK(probe.text("calls") == "[]");
+
+    REQUIRE(load_and_wait(manager, "Call_After_Plugin", error));
+    wxTheApp->ProcessPendingEvents();
+    CHECK(probe.text("calls") == "['load 2']");
+    manager.unload_plugin("Call_After_Plugin");
 }
 
 TEST_CASE("Python module release removes package submodules and owned sys.path", "[PluginLifecycle][Python]")

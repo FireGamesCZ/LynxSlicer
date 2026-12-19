@@ -17,6 +17,7 @@
 #include "PluginAuditManager.hpp"
 #include "PluginOperations.hpp"
 #include "host/PluginHostTools.hpp"
+#include "host/PluginHostUi.hpp"
 #include "PyPluginTrampoline.hpp"
 #include "PythonInterpreter.hpp"
 #include "PythonPluginBridge.hpp"
@@ -748,6 +749,17 @@ bool PluginManager::is_plugin_load_cancelled(const std::string& plugin_key) cons
     return is_plugin_load_cancelled_locked(plugin_key);
 }
 
+PluginManager::LoadPhase PluginManager::plugin_load_phase(const std::string& plugin_key) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Plugin* plugin = find_plugin_locked(plugin_key);
+    if (plugin != nullptr && plugin->is_loaded())
+        return LoadPhase::Loaded;
+    if (m_load_in_progress.count(plugin_key) > 0 && !is_plugin_load_cancelled_locked(plugin_key))
+        return LoadPhase::Loading;
+    return LoadPhase::None;
+}
+
 void PluginManager::wait_for_all_plugin_loads() const
 {
     std::unique_lock<std::mutex> lock(m_mutex);
@@ -1051,6 +1063,10 @@ void PluginManager::load_plugin(const std::string& plugin_key, bool skip_deps, s
         if (!m_shutting_down.load(std::memory_order_acquire))
             run_on_load_callbacks(plugin_id);
 
+        // Lynx: the orca.host.ui.call_after() calls the plugin queued while it loaded run now (or are dropped),
+        // before the slot is released, so a waiter on the loads never sees this worker still posting.
+        PluginHostUi::plugin_load_finished(plugin_id);
+
         // The worker owns its slot and releases it here, once it is done with Python for good —
         // including a load that was cancelled mid-flight, which is what keeps
         // wait_for_all_plugin_loads() blocking until the worker is really gone.
@@ -1209,6 +1225,7 @@ bool PluginManager::unload_plugin(const std::string& plugin_key)
     Plugin removed;
     bool cancelled = false;
     bool found     = false;
+    std::function<void()> drop_ui_calls; // Lynx: run once m_mutex is released (it takes the GIL)
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -1230,8 +1247,14 @@ bool PluginManager::unload_plugin(const std::string& plugin_key)
             PluginDescriptor kept_descriptor = std::move(plugin->descriptor);
             removed                          = std::move(*plugin);
             plugin->descriptor               = std::move(kept_descriptor);
+
+            // Lynx: in the same lock as the loaded state goes, so a load of this key that starts
+            // right after cannot have its orca.host.ui.call_after() calls taken for this instance's.
+            drop_ui_calls = PluginHostUi::plugin_unloading(plugin_key);
         }
     }
+    if (drop_ui_calls)
+        drop_ui_calls();
 
     // Queued audit prompts belong to a plugin that is going away: cancel any blocked load worker
     // and keep a late answer from persisting. Do this after marking the load cancelled so a worker
@@ -1270,6 +1293,7 @@ void PluginManager::unload_all_plugins()
     std::vector<Plugin> removed;
     std::vector<std::string> removed_keys;
     std::vector<std::shared_ptr<PluginCapabilityInterface>> capabilities;
+    std::vector<std::function<void()>> drop_ui_calls; // Lynx: as in unload_plugin()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (Plugin& plugin : m_plugins) {
@@ -1284,8 +1308,11 @@ void PluginManager::unload_all_plugins()
             removed.push_back(std::move(taken));
             removed_keys.push_back(plugin.descriptor.plugin_key);
             capabilities.insert(capabilities.end(), removed.back().capabilities.begin(), removed.back().capabilities.end());
+            drop_ui_calls.push_back(PluginHostUi::plugin_unloading(plugin.descriptor.plugin_key));
         }
     }
+    for (const auto& drop : drop_ui_calls)
+        drop();
 
     // Bulk shutdown intentionally skips the normal unload notification path, but resources owned
     // by GUI subscribers still need to be torn down before the interpreter is finalized.

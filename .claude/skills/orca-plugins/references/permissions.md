@@ -34,7 +34,7 @@ private folder.
 | `fs_delete` | folder list | `os.remove`, `shutil.rmtree`, ... Same folder and tree forms as `fs_create` |
 | `network_http` | target list | HTTP and socket events (URLs) |
 | `network_socket` | target list | socket addresses |
-| `network` | URL list | http(s) URLs, normalized to `scheme://host`; covers every path and port on that host, and raw sockets to it |
+| `network` | URL list | http(s) URLs, normalized to `scheme://host`; covers every path and port on that host, and raw sockets to it. LynxSlicer: a URL ending in `/*` is kept as `scheme://host/*`, requests to that host only, no raw sockets |
 | `process` | target list | `subprocess.Popen`, `os.spawn*`, `os.exec*`, ... by tool name |
 | `threading` | bool | starting threads with `_thread.start_new_thread` |
 | `tools` | bool | calling `orca.host.tools` |
@@ -75,7 +75,9 @@ For a recognized event raised inside a plugin call the decision order is:
 6. otherwise prompt.
 
 A granted prompt saves the target for a persistent category. A denied or unanswered prompt raises
-`PermissionError` in the plugin.
+`PermissionError` in the plugin. In LynxSlicer an approved http(s) request is saved as the request
+grant `scheme://host/*`: requests to every path and port of that host, never a raw socket to it
+(declare `network=[...]` for that).
 
 **Off the main thread the current event is denied and the prompt is queued.** The Script worker,
 the plugin-load worker and the slicing worker are not the UI thread, so the first attempt fails

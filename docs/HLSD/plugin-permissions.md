@@ -238,8 +238,18 @@ a cancellation: its queued runtime prompt stays actionable, so the user can appr
 whose denial aborted the load and then retry with the saved grant.
 
 Runtime approvals store the target observed by the audit hook, except that create and delete
-approvals store its parent folder. A URL with a path, port or
-query is therefore an exact grant; a bare host remains usable for raw sockets. A Windows
+approvals store its parent folder, and (LynxSlicer) an http(s) request is asked for and stored as a
+request grant, `scheme://host/*`: a plugin that polls several paths of one host, such as a
+printer's API, asks once. A request grant covers HTTP(S) requests with that scheme to every path
+and port of that host, and nothing else: unlike a declared canonical `scheme://host`, it does not
+cover raw sockets to the host, nor a send on a connection opened elsewhere. Its prompt says so in
+its own words. A plugin may declare the same narrower grant: `request_permissions(network=["https://printer.lan/*"])`
+(or the entry in `network_http`) stores `https://printer.lan/*`, requests only, where `https://printer.lan` would
+also cover sockets. A saved request grant covers the same request grant declared again, but never a declared
+`scheme://host`, which is asked for. The Permissions tab accepts the same form, typed as a URL ending in `/*`. A
+`*` stands for every path only in this final `/*` of a network entry; an
+older release reads the entry as an exact URL that matches no request, so it asks again. A bare host remains
+usable for raw sockets. A Windows
 command line that needs the exact fallback is saved in the reserved `CommandLine:` namespace
 as its full text, so the approval is argument-sensitive; the prompt shows the command line
 without the storage marker and states that the full line, including any sensitive values in
@@ -361,7 +371,8 @@ tree grants, or the all-folders mode. The matcher also refuses to widen a relati
 saved by hand or carried over from an older release never authorizes. New network targets
 must be a full `http://` or `https://` URL; the writer stores `normalize_network_url`'s canonical
 lowercase `scheme://host`, dropping port, path, query and fragment. Bare hosts, other
-schemes, wildcards and URLs carrying userinfo are refused rather than guessed. Network
+schemes, wildcards (other than a final `/*`, the request-only form described above) and URLs carrying userinfo
+are refused rather than guessed. Network
 entries cover every port, path and query on the host.
 
 The dialog warns before enabling full access. The OrcaSlicer tools switch is a yes/no switch like

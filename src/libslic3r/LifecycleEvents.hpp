@@ -108,6 +108,10 @@ namespace Slic3r
         // device_status reports). Empty when the print has no mapping (no AMS, or not a Bambu job).
         std::string slot_mapping;
 
+        // Lynx: UploadStarted and UploadFinished only: the file's name on the print host, which is the name the
+        // printer reports its job by. Empty when unknown.
+        std::string upload_name;
+
         // Aggregate project dirty state for ProjectDirtyChanged.
         bool dirty = false;
 

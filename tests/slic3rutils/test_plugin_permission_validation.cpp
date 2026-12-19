@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <slic3r/GUI/PluginPermissionValidation.hpp>
+#include <slic3r/plugin/PluginAuditManager.hpp>
 
 #include <string>
 
@@ -211,6 +212,25 @@ TEST_CASE("network permission refuses userinfo, bad ports, malformed brackets an
         std::string("http://*.example.com"),
         std::string("http://exa\nmple.com"),
         std::string(""));
+    CHECK_FALSE(validate_network(invalid).valid);
+}
+
+// Lynx: the request-only form a runtime approval saves can be kept and entered in the dialog.
+TEST_CASE("network permission keeps a final /* as the host's request grant", "[PluginPermissions]")
+{
+    ValidationResult result = validate_network("HTTP://Printer.LAN:8080/api/*");
+    CHECK(result.valid);
+    CHECK(result.normalized == "http://printer.lan/*");
+    CHECK(Slic3r::PluginAuditManager::is_http_request_grant(result.normalized));
+
+    result = validate_network("http://printer.lan/*");
+    CHECK(result.valid);
+    CHECK(result.normalized == "http://printer.lan/*");
+
+    // Any other "*" is refused, and the part before "/*" is checked as a URL is.
+    const std::string invalid = GENERATE(std::string("http://printer.lan/*/x"), std::string("http://*.lan/*"),
+                                         std::string("http://printer.lan*"), std::string("*"), std::string("/*"),
+                                         std::string("http://user@printer.lan/*"), std::string("ftp://printer.lan/*"));
     CHECK_FALSE(validate_network(invalid).valid);
 }
 

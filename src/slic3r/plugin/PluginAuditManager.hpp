@@ -251,6 +251,10 @@ public:
     // userinfo and port are discarded; scheme and host are lowercased.
     static std::string normalize_network_url(const std::string& url);
 
+    // Lynx: true for "scheme://host/*", the form a runtime approval of an http(s) request saves. It
+    // covers requests to every path and port of that host, and no raw socket.
+    static bool is_http_request_grant(const std::string& entry);
+
     // True when `target` is a create/delete tree grant: a folder path ending in "/*". "*" on its
     // own is the separate full-access form and returns false, as does any wildcard outside the
     // final component. The declared root may be relative and may contain "." or "..";

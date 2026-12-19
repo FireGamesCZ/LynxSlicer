@@ -17,12 +17,25 @@ namespace Slic3r {
 // that hook runs on the slicing worker thread, which the UI thread can itself be
 // blocked waiting on, so marshaling a UI call from there can deadlock. Plugin
 // authors must not call orca.host.ui.* from pipeline hooks.
+//
+// Lynx: the exception is orca.host.ui.call_after(fn), which never waits: it queues fn for the UI
+// thread from any thread and returns. fn runs once under the GIL, as the plugin that queued it, and
+// not at all once that plugin unloads (plugin_unloading() disables it) or the app closes.
 class PluginHostUi
 {
 public:
     static void RegisterBindings(pybind11::module_& host);
 
     static void run_on_ui_thread(std::function<void()> fn);
+
+    // Lynx: PluginManager's hooks for call_after(). From any thread. plugin_load_finished() posts the
+    // calls a plugin queued while it loaded, once the load committed or failed. plugin_unloading(), as
+    // an unload takes the loaded state away (under PluginManager's lock, which it never waits on),
+    // retires the instance and marks the calls bound so far; a teardown of the key that reaches the UI
+    // thread later leaves the calls of a new instance (a reload) alone. It returns what disables the
+    // marked calls, to run once the lock is released, since that takes the GIL.
+    static void plugin_load_finished(const std::string& plugin_key);
+    [[nodiscard]] static std::function<void()> plugin_unloading(const std::string& plugin_key);
 
     // Lifecycle hook: close and tear down every UI window owned by a plugin. PluginManager invokes
     // this after plugin teardown and also for bulk unload during application shutdown.

@@ -737,7 +737,8 @@ nlohmann::json PluginsDialog::localized_strings() const
 #else
         {"permissions_filesystem_placeholder", _u8L("/path/to/directory/*")},
 #endif
-        {"permissions_network_access_guidance", _u8L("Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access.")},
+        // TRN Lynx: "/*" is typed as shown; such a grant allows web requests to the host and no other connection.
+        {"permissions_network_access_guidance", _u8L("Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host, for web requests and socket connections alike. A URL ending in /* is saved as the host followed by /* and covers web requests to that host only, not other connections. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list, except those ending in /*, are checked for HTTP and socket access.")},
         {"permissions_process_help", _u8L("Executable grants cover all arguments. CommandLine: entries cover only the exact command line.")},
         {"permissions_process_placeholder", _u8L("Executable or command name")},
         {"permissions_threading_help_short", _u8L("Allow this plugin to create threads.")},

@@ -1856,8 +1856,177 @@ outcomes.append(attempt(lambda: list(netlib.fetch_each([URL_A, URL_B]))))
     // The redirect target is asked for inside the approved redirecting request, and a library's
     // wrapper or generator asks for the second URL as plain code does.
     CHECK(python.strings("outcomes") == std::vector<std::string>{"ok", "denied", "denied", "ok", "denied", "denied"});
-    const std::string url_b = "urllib.Request: " + python.str("URL_B") + "\n";
+    // Lynx: a request is asked for as its host's request grant, the grant a Yes saves.
+    const std::string url_b = "urllib.Request: http://127.0.0.1/*\n";
     CHECK(describe(harness.prompts) == url_b + url_b + url_b + url_b);
+}
+
+// Lynx: a printer polled on several paths asks once.
+TEST_CASE("A runtime network approval is saved for the URL's host and covers its other paths", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    harness.approve = [](const Prompt&) { return true; };
+    py::gil_scoped_acquire gil;
+    PythonSide python(harness);
+
+    python.run_as(PLUGIN, "first = attempt(lambda: fetch(URL_A))");
+    CHECK(python.str("first") == "ok");
+    CHECK(describe(harness.prompts) == "urllib.Request: http://127.0.0.1/*\n");
+    CHECK(harness.saved_permissions(PLUGIN).network_http == std::vector<std::string>{"http://127.0.0.1/*"});
+
+    // Another path and a query on the same host are covered; another host is asked for on its own.
+    harness.prompts.clear();
+    harness.approve = [](const Prompt&) { return false; };
+    python.run_as(PLUGIN, R"PY(
+second = attempt(lambda: fetch(URL_B + "?x=1"))
+other = attempt(lambda: fetch("http://localhost:%d/a" % PORT))
+)PY");
+    CHECK(python.str("second") == "ok");
+    CHECK(python.str("other") == "denied");
+    CHECK(describe(harness.prompts) == "urllib.Request: http://localhost/*\n");
+    CHECK(harness.saved_permissions(PLUGIN).network_http == std::vector<std::string>{"http://127.0.0.1/*"});
+}
+
+// Lynx: what a request's approval saves covers requests, not raw connections to the host.
+TEST_CASE("A runtime network approval does not cover a raw socket to the same host", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    harness.approve = [](const Prompt&) { return true; };
+    py::gil_scoped_acquire gil;
+    PythonSide python(harness);
+
+    python.run_as(PLUGIN, "first = attempt(lambda: fetch(URL_A))");
+    REQUIRE(python.str("first") == "ok");
+
+    // Every prompt but the connection's own is approved: only the request grant could cover it.
+    harness.prompts.clear();
+    harness.approve = [](const Prompt& prompt) { return prompt.event != "socket.connect"; };
+    python.run_as(PLUGIN, R"PY(
+raw = socket.socket()
+connect_outcome = attempt(lambda: raw.connect(("127.0.0.1", PORT)))
+raw.close()
+)PY");
+    CHECK(python.str("connect_outcome") == "denied");
+    CHECK_THAT(describe(harness.prompts), Catch::Matchers::ContainsSubstring("socket.connect: "));
+    CHECK(harness.saved_permissions(PLUGIN).network_socket.empty());
+
+    // A declared scheme://host grant still covers the socket, as it always did.
+    harness.save_permissions(PLUGIN, http_grants({"http://127.0.0.1"}));
+    harness.prompts.clear();
+    python.run_as(PLUGIN, R"PY(
+raw = socket.socket()
+declared_outcome = attempt(lambda: raw.connect(("127.0.0.1", PORT)))
+raw.close()
+)PY");
+    CHECK(python.str("declared_outcome") == "ok");
+    CHECK_THAT(describe(harness.prompts), !Catch::Matchers::ContainsSubstring("socket.connect"));
+}
+
+// Lynx: a declared "scheme://host/*" is the request grant: narrower than a declared scheme://host.
+TEST_CASE("A declared request grant covers requests to its host and no raw socket", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    harness.save_permissions(PLUGIN, http_grants({"http://127.0.0.1/*"}));
+    harness.approve = [](const Prompt& prompt) { return prompt.event != "socket.connect"; };
+    py::gil_scoped_acquire gil;
+    PythonSide python(harness);
+
+    python.run_as(PLUGIN, R"PY(
+request_outcome = attempt(lambda: fetch(URL_B + "?q=1"))
+raw = socket.socket()
+connect_outcome = attempt(lambda: raw.connect(("127.0.0.1", PORT)))
+raw.close()
+)PY");
+    CHECK(python.str("request_outcome") == "ok");
+    CHECK(python.str("connect_outcome") == "denied");
+    CHECK_THAT(describe(harness.prompts), !Catch::Matchers::ContainsSubstring("urllib.Request"));
+    CHECK_THAT(describe(harness.prompts), Catch::Matchers::ContainsSubstring("socket.connect: "));
+}
+
+// Lynx: a saved request grant does not stand in for a declared host grant, which covers more.
+TEST_CASE("A declared host grant is asked for although a request grant for the host is saved", "[audit]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin(PLUGIN);
+    harness.save_permissions(PLUGIN, http_grants({"http://printer.lan/*"}));
+
+    std::vector<std::string> prompted;
+    PluginAuditManager::set_permission_message_prompt_for_testing([&prompted](const std::string& message) {
+        prompted.push_back(message);
+        return true;
+    });
+    PluginAuditManager& mgr = PluginAuditManager::instance();
+
+    // The same request grant declared again is covered: no prompt.
+    CHECK(mgr.request_permissions(PLUGIN, http_grants({"http://printer.lan/*"})));
+    CHECK(prompted.empty());
+
+    // The host grant is asked for and saved beside it.
+    CHECK(mgr.request_permissions(PLUGIN, http_grants({"http://printer.lan"})));
+    REQUIRE(prompted.size() == 1);
+    CHECK_THAT(prompted.front(), Catch::Matchers::ContainsSubstring("http://printer.lan"));
+    CHECK(harness.saved_permissions(PLUGIN).network_http ==
+          std::vector<std::string>{"http://printer.lan/*", "http://printer.lan"});
+    PluginAuditManager::set_permission_message_prompt_for_testing(nullptr);
+}
+
+// Lynx: request_permissions(network=["<url>/*"]) declares the request grant, normalized as a host is.
+TEST_CASE("A declared network URL ending in /* is kept as its host's request grant", "[audit][Python]")
+{
+    AuditHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    harness.add_plugin("Requests_Plugin", R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Requests Plugin"
+# description = "Plugin audit hook fixture"
+# author = "OrcaSlicer"
+# version = "1.0"
+# ///
+import orca
+
+class Echo(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return "Echo of Requests_Plugin"
+
+    def execute(self, ctx):
+        return orca.ExecutionResult.success()
+
+@orca.plugin
+class RequestsPackage(orca.base):
+    def register_capabilities(self):
+        orca.request_permissions(network=["HTTP://Printer.LAN:8080/api/*"])
+        orca.register_capability(Echo)
+)PY");
+    std::vector<std::string> prompted;
+    PluginAuditManager::set_permission_message_prompt_for_testing([&prompted](const std::string& message) {
+        prompted.push_back(message);
+        return true;
+    });
+    PluginManager& manager = PluginManager::instance();
+    manager.load_plugin("Requests_Plugin", /*skip_deps=*/true);
+    std::string error;
+    CHECK(manager.wait_for_plugin_load("Requests_Plugin", std::chrono::seconds(120), error));
+    INFO("load error: " << error);
+    CHECK(harness.saved_permissions("Requests_Plugin").network_http ==
+          std::vector<std::string>{"http://printer.lan/*"});
+    REQUIRE(prompted.size() == 1);
+    CHECK_THAT(prompted.front(), Catch::Matchers::ContainsSubstring("send web requests"));
+    PluginAuditManager::set_permission_message_prompt_for_testing(nullptr);
+    manager.unload_plugin("Requests_Plugin");
 }
 
 TEST_CASE("Code an approved operation calls back into is judged on its own", "[audit][Python]")

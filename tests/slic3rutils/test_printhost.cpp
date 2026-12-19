@@ -72,6 +72,7 @@ struct UploadEvents
     std::vector<LifecycleEvent>   events;
     std::vector<LifecycleEvtCode> codes;
     std::vector<std::string>      errors;
+    std::vector<std::string>      upload_names; // Lynx
     bool                          uploaded{false};
 
     explicit UploadEvents(std::unique_ptr<PrintHost> host)
@@ -79,11 +80,13 @@ struct UploadEvents
         set_lifecycle_hook_fn([this](LifecycleEvent event, const LifecycleEventContext& ctx) {
             events.push_back(event);
             codes.push_back(ctx.code);
+            upload_names.push_back(ctx.upload_name);
         });
 
         PrintHostJob job;
         job.printhost               = std::move(host);
         job.upload_data.source_path = "plate.gcode";
+        job.upload_data.upload_path = "folder/cube_0.2mm_PLA.bgcode";
         try {
             uploaded = PrintHostJobQueue::upload_job(job, [](Http::Progress, bool&) {},
                                                      [this](wxString error) { errors.push_back(error.ToStdString()); },
@@ -533,6 +536,8 @@ TEST_CASE("A successful upload finishes without an error", "[PrintHost][Lifecycl
     CHECK(run.errors.empty());
     CHECK(run.events == std::vector<LifecycleEvent>{LifecycleEvent::UploadStarted, LifecycleEvent::UploadFinished});
     CHECK(run.codes == std::vector<LifecycleEvtCode>{LifecycleEvtCode::Ok, LifecycleEvtCode::Ok});
+    // Lynx: both events name the file as the print host will have it, without its folder.
+    CHECK(run.upload_names == std::vector<std::string>{"cube_0.2mm_PLA.bgcode", "cube_0.2mm_PLA.bgcode"});
 }
 
 TEST_CASE("A print host is tested only with an address and a test of its kind", "[PrintHost]")

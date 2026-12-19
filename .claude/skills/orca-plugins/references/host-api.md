@@ -49,6 +49,15 @@ Calls are marshalled to the UI thread and block the calling worker until they re
 them from a slicing hook. Once the app is closing, a call from a background thread raises
 `RuntimeError`.
 
+- `call_after(fn)` (LynxSlicer only) - queues `fn()` to run once on the UI thread and returns at
+  once: `True` when queued, `False` when the plugin is unloading or the app is closing. It never
+  waits, so any thread may call it, a slicing hook included. `fn` runs under the GIL with the
+  plugin's identity and permissions; an exception it raises is logged. A call still queued when
+  the plugin unloads, is disabled or reloads, or the app starts closing, never runs; one made from
+  `on_load()` runs once the load has finished. Use it to hand a plugin thread's results to code
+  that must run on the UI thread (wx state, a single-threaded SQLite connection). Stock
+  OrcaSlicer has no such function: test with `getattr(orca.host.ui, "call_after", None)`.
+
 ### The `window.orca` bridge in HTML
 
 Injected into the top-level page by the host (`src/slic3r/GUI/Widgets/WebHosting.cpp`,

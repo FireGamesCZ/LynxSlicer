@@ -457,11 +457,14 @@ bool PrintHostJobQueue::upload_job(PrintHostJob &job, PrintHost::ProgressFn prog
 {
     // Captured before upload_data is moved into upload() below.
     const std::string upload_filename = job.upload_data.source_path.filename().string();
+    // Lynx: the file's name on the print host, as the printer will report the job.
+    const std::string upload_name = job.upload_data.upload_path.filename().string();
 
     {
         LifecycleEventContext ctx;
         ctx.name = upload_filename;
         ctx.code = LifecycleEvtCode::Ok;
+        ctx.upload_name = upload_name; // Lynx
         fire_lifecycle_event(LifecycleEvent::UploadStarted, ctx);
     }
 
@@ -480,6 +483,7 @@ bool PrintHostJobQueue::upload_job(PrintHostJob &job, PrintHost::ProgressFn prog
         ctx.name  = upload_filename;
         ctx.code  = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
         ctx.msg   = error;
+        ctx.upload_name = upload_name; // Lynx
         fire_lifecycle_event(LifecycleEvent::UploadFinished, ctx);
     }
 

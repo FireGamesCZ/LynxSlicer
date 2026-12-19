@@ -331,6 +331,19 @@ std::string PluginAuditManager::normalize_network_url(const std::string& url)
     return scheme + "://" + host;
 }
 
+// Lynx: a runtime approval of an http(s) request is saved as "scheme://host/*": every path and port
+// of that host, for requests only. Returns the "scheme://host" such a grant covers, or empty for any
+// other entry, so a declared "scheme://host" (which also covers raw sockets) keeps its meaning.
+static std::string http_request_grant_host(const std::string& entry)
+{
+    if (entry.size() < 3 || entry.compare(entry.size() - 2, 2, "/*") != 0)
+        return {};
+    const std::string base = entry.substr(0, entry.size() - 2);
+    return PluginAuditManager::normalize_network_url(base) == base ? base : std::string{};
+}
+
+bool PluginAuditManager::is_http_request_grant(const std::string& entry) { return !http_request_grant_host(entry).empty(); }
+
 bool PluginAuditManager::network_permission_matches(const std::vector<std::string>& granted,
                                                     const std::string&              target)
 {
@@ -354,6 +367,13 @@ bool PluginAuditManager::network_permission_matches(const std::vector<std::strin
         // Preserve an exact grant recorded by an older release, e.g. a full URL with a query.
         if (entry == target)
             return true;
+
+        // Lynx: a runtime request grant covers requests to its host, never a raw socket.
+        if (const std::string host_url = http_request_grant_host(entry); !host_url.empty()) {
+            if (target_is_url && host_url == target_url)
+                return true;
+            continue;
+        }
 
         const std::string entry_url = normalize_network_url(entry);
         if (target_is_url) {
@@ -2562,7 +2582,12 @@ bool has_network_permission(const PluginPermissions& permissions, const std::str
 // writes to a connection that was already opened. Any recorded network grant covers it.
 bool has_any_network_permission(const PluginPermissions& permissions)
 {
-    return !permissions.network_http.empty() || !permissions.network_socket.empty();
+    // Lynx: a runtime request grant ("scheme://host/*") covers requests only, not a send on a connection.
+    const auto other_than_request_grants = [](const std::vector<std::string>& list) {
+        return std::any_of(list.begin(), list.end(),
+                           [](const std::string& entry) { return !PluginAuditManager::is_http_request_grant(entry); });
+    };
+    return other_than_request_grants(permissions.network_http) || other_than_request_grants(permissions.network_socket);
 }
 
 // A sandbox plugin may not have a sidecar yet. Seed the small amount of install metadata the
@@ -2665,7 +2690,7 @@ int report_denied(PluginAuditManager&            mgr,
 wxString audit_message(AuditEventCategory category, const wxString& plugin_name, const wxString& event_name,
                        const wxString& target_list, size_t target_count, bool full_fs_scope = false,
                        bool tree_scope = false, bool root_tree_scope = false, bool exact_process_command = false,
-                       bool executable_process_target = false)
+                       bool executable_process_target = false, bool http_request_scope = false)
 {
     // Create and delete grants name folders, and a declaration may ask for the whole filesystem
     // with a sole "*". Describe that scope instead of printing the marker as a folder.
@@ -2793,6 +2818,14 @@ wxString audit_message(AuditEventCategory category, const wxString& plugin_name,
                                           "It does not cover their subfolders.", target_count),
                                 plugin_name, target_list);
     case AuditEventCategory::Http:
+        if (http_request_scope)
+            // TRN %s are the plugin's name and the list of addresses. An address ending in /* stands for every path of
+            // that host.
+            return wxString::Format(
+                _L("Plugin \"%s\" is requesting to send web requests to:\n%s\n\n"
+                   "Approval covers requests to every path and port of the listed hosts, with the scheme shown. "
+                   "It does not cover other network connections to those hosts."),
+                plugin_name, target_list);
         return wxString::Format(
             _L("Plugin \"%s\" is requesting network access to:\n%s\n\n"
                "Approval covers HTTP or HTTPS access and raw network connections to the listed hosts. "
@@ -2860,18 +2893,18 @@ PermissionMessage formatted_audit_message(AuditEventCategory category, const wxS
                                           const wxString& event_name, const wxString& targets, size_t count,
                                           bool full_fs_scope = false, bool tree_scope = false,
                                           bool root_tree_scope = false, bool exact_process_command = false,
-                                          bool executable_process_target = false)
+                                          bool executable_process_target = false, bool http_request_scope = false)
 {
     if (targets.empty())
         return {audit_message(category, plugin_name, event_name, targets, count, full_fs_scope, tree_scope,
-                              root_tree_scope, exact_process_command, executable_process_target), {}};
+                              root_tree_scope, exact_process_command, executable_process_target, http_request_scope), {}};
 
     wxString marker = "__ORCA_PERMISSION_TARGETS__";
     while (plugin_name.Contains(marker) || event_name.Contains(marker) || targets.Contains(marker))
         marker += "_";
     PermissionMessage message{
         audit_message(category, plugin_name, event_name, marker, count, full_fs_scope, tree_scope, root_tree_scope,
-                      exact_process_command, executable_process_target), {}};
+                      exact_process_command, executable_process_target, http_request_scope), {}};
     const size_t pos = message.text.find(marker);
     if (pos != wxString::npos) {
         message.text.replace(pos, marker.length(), targets);
@@ -2967,7 +3000,12 @@ bool prompt_for_targets(AuditEventCategory category, const std::string& plugin_n
         target_list += wxString::FromUTF8(shown.c_str()) + "\n";
     }
 
-    const bool tree_scope = std::any_of(unresolved.begin(), unresolved.end(), [](const std::string& target) {
+    // Lynx: runtime http(s) requests are asked for as "scheme://host/*" request grants, with their own wording.
+    const bool http_request_scope =
+        category == AuditEventCategory::Http && !unresolved.empty() &&
+        std::all_of(unresolved.begin(), unresolved.end(), PluginAuditManager::is_http_request_grant);
+    const bool tree_scope = !http_request_scope &&
+                            std::any_of(unresolved.begin(), unresolved.end(), [](const std::string& target) {
         boost::filesystem::path root;
         return tree_grant_root(target, root);
     });
@@ -2976,7 +3014,7 @@ bool prompt_for_targets(AuditEventCategory category, const std::string& plugin_n
                                                          wxString::FromUTF8(event_name.c_str()), target_list,
                                                          unresolved.size(), /*full_fs_scope=*/false, tree_scope,
                                                          /*root_tree_scope=*/false, process_scope.exact_command,
-                                                         process_scope.executable);
+                                                         process_scope.executable, http_request_scope);
     return show_permission_dialog(message, _L("Plugin permission request"));
 }
 
@@ -3022,10 +3060,15 @@ PermissionMessage build_permission_message(const std::string& plugin_name, const
 
         if (!message.text.IsEmpty())
             message.text += "\n\n";
+        // Lynx: declared request grants ("scheme://host/*") get the request-only wording.
+        const bool http_request_scope =
+            bucket.category == AuditEventCategory::Http && !bucket.targets.empty() &&
+            std::all_of(bucket.targets.begin(), bucket.targets.end(), PluginAuditManager::is_http_request_grant);
         PermissionMessage part = formatted_audit_message(bucket.category, wxString::FromUTF8(plugin_name.c_str()),
                                                           wxEmptyString, targets, bucket.targets.size(),
-                                                          full_fs_scope, tree_scope, root_tree_scope,
-                                                          process_scope.exact_command, process_scope.executable);
+                                                          full_fs_scope, tree_scope && !http_request_scope,
+                                                          root_tree_scope, process_scope.exact_command,
+                                                          process_scope.executable, http_request_scope);
         for (const auto& range : part.targets)
             message.targets.emplace_back(message.text.length() + range.first, range.second);
         message.text += part.text;
@@ -3660,8 +3703,18 @@ int decide_audited_event(PluginAuditManager&             mgr,
                 is_network_category(category) &&
                 (by_event ? has_any_network_permission(state.permissions)
                           : has_network_permission(state.permissions, key));
-            if (!(permission_list && has_permission(category, by_event, *permission_list, key)) && !granted_network)
-                unresolved.push_back(key);
+            if (!(permission_list && has_permission(category, by_event, *permission_list, key)) && !granted_network) {
+                // Lynx: an http(s) request is asked for and saved as "scheme://host/*", every path and
+                // port of that host for requests only (not raw sockets), so a plugin polling several
+                // paths of one host asks once.
+                const std::string host_url =
+                    category == AuditEventCategory::Http && !by_event && key.find("://") != std::string::npos
+                        ? PluginAuditManager::normalize_network_url(key)
+                        : std::string{};
+                const std::string grant = host_url.empty() ? key : host_url + "/*";
+                if (std::find(unresolved.begin(), unresolved.end(), grant) == unresolved.end())
+                    unresolved.push_back(grant);
+            }
         }
     }
 
@@ -4131,7 +4184,14 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
     // A network target counts as granted when either network list covers it, matched the same
     // way the audit hook matches it (canonical scheme://host, bare host, legacy address tuple),
     // so a declaration that is already reachable is not asked for again.
-    const auto collect_missing = [&missing_buckets, &state](AuditEventCategory category,
+    // Lynx: a saved request grant ("scheme://host/*") covers only requests, so it never stands in for
+    // a declared target that may cover more (scheme://host also covers sockets); it does cover the same
+    // request grant declared again.
+    PluginPermissions declared_network = state.permissions;
+    for (std::vector<std::string>* list : {&declared_network.network_http, &declared_network.network_socket})
+        list->erase(std::remove_if(list->begin(), list->end(), PluginAuditManager::is_http_request_grant), list->end());
+
+    const auto collect_missing = [&missing_buckets, &state, &declared_network](AuditEventCategory category,
                                                             const std::vector<std::string>& requested_targets,
                                                             const std::vector<std::string>& granted_targets) {
         // Only the filesystem buckets accept a tree grant. Network targets match by host and the
@@ -4152,7 +4212,9 @@ bool PluginAuditManager::request_permissions(const std::string& plugin_key, cons
             // request verbatim only: two requested entries may cover different sets.
             const bool already_granted =
                 is_network_category(category)
-                    ? PluginAuditDetail::has_network_permission(state.permissions, target)
+                    ? PluginAuditDetail::has_network_permission(declared_network, target) ||
+                          (PluginAuditManager::is_http_request_grant(target) &&
+                           PluginAuditDetail::has_network_permission(state.permissions, target))
                     : PluginAuditDetail::has_permission(category, /*by_event=*/false, granted_targets, target);
 
             if (!already_granted && std::find(bucket.targets.begin(), bucket.targets.end(), target) == bucket.targets.end())

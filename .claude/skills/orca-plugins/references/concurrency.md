@@ -39,6 +39,16 @@ can deadlock because the UI thread may be parked on the slicing worker.
 
 Rule of thumb: call `orca.host.ui` only from a Script worker (or a thread it started).
 
+The exception is `orca.host.ui.call_after(fn)` (LynxSlicer only): it queues `fn` for the UI thread
+and returns without waiting, so a plugin's own thread hands its results to the UI thread with it:
+
+```python
+def on_reading(value):  # a plugin thread
+    orca.host.ui.call_after(lambda: self.store(value))  # store() runs on the UI thread
+```
+
+A queued call is dropped when the plugin unloads; stop your threads in `on_unload()` all the same.
+
 ## Threads
 
 - Starting a thread needs the `threading` grant (`request_permissions(threading=True)`).

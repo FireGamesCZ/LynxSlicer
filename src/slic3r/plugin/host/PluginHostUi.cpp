@@ -5,6 +5,7 @@
 #include <pybind11/gil.h>
 #include <pybind11/cast.h>
 #include "slic3r/plugin/PluginAuditManager.hpp"
+#include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp" // PythonGILState
 #include "slic3r/plugin/PluginJsonPy.hpp"
 #include "slic3r/plugin/PythonRunScope.hpp"
@@ -277,34 +278,74 @@ public:
         if (!callback)
             return;
         std::lock_guard<std::mutex> lk(m_mtx);
-        m_callbacks[plugin_key].push_back(callback);
+        auto& callbacks = m_callbacks[plugin_key];
+        // Lynx: call_after() binds one callback per call; drop the ones that already ran, so a
+        // plugin that calls it every few seconds does not grow the list until it unloads.
+        if (callbacks.size() >= 64 && callbacks.size() % 64 == 0)
+            callbacks.erase(std::remove_if(callbacks.begin(), callbacks.end(),
+                                           [](const BoundCallback& c) { return c.callback.expired(); }),
+                            callbacks.end());
+        callbacks.push_back({callback, m_next_callback_seq++});
     }
+    // The plugin's callbacks, less (Lynx) those bound after its latest unload began: a reload's new
+    // instance may bind some before the old instance's teardown reaches the UI thread.
     std::vector<CallablePtr> take_callbacks_for_plugin(const std::string& plugin_key)
     {
         std::lock_guard<std::mutex> lk(m_mtx);
         auto                        it = m_callbacks.find(plugin_key);
         if (it == m_callbacks.end())
             return {};
+        const auto      mark  = m_unload_marks.find(plugin_key);
+        const uint64_t  limit = mark == m_unload_marks.end() ? UINT64_MAX : mark->second;
         std::vector<CallablePtr> callbacks;
-        callbacks.reserve(it->second.size());
-        for (const std::weak_ptr<GilSafeCallable>& weak_callback : it->second) {
-            if (auto callback = weak_callback.lock())
+        std::vector<BoundCallback> kept;
+        for (const BoundCallback& bound : it->second) {
+            if (bound.seq >= limit)
+                kept.push_back(bound);
+            else if (auto callback = bound.callback.lock())
                 callbacks.push_back(std::move(callback));
         }
-        m_callbacks.erase(it);
+        if (kept.empty())
+            m_callbacks.erase(it);
+        else
+            it->second = std::move(kept);
         return callbacks;
+    }
+    // Lynx: from any thread, as the plugin starts unloading: takes the callbacks bound so far and
+    // marks the point a later teardown of this key stops at.
+    std::vector<CallablePtr> mark_unload(const std::string& plugin_key)
+    {
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            m_unload_marks[plugin_key] = m_next_callback_seq;
+        }
+        return take_callbacks_for_plugin(plugin_key);
     }
 
 private:
+    struct BoundCallback
+    {
+        std::weak_ptr<GilSafeCallable> callback;
+        uint64_t                       seq;
+    };
     std::mutex                           m_mtx;
     std::unordered_map<int, wxWindow*>   m_resources;
     std::unordered_map<int, std::string> m_owners;
-    std::unordered_map<std::string, std::vector<std::weak_ptr<GilSafeCallable>>> m_callbacks;
+    std::unordered_map<std::string, std::vector<BoundCallback>> m_callbacks;
+    std::unordered_map<std::string, uint64_t>                   m_unload_marks;
+    uint64_t                                                    m_next_callback_seq{0};
     int                                  m_next_id{1};
 };
 
 // wxTheApp is rechecked because it goes null while a worker may still be waiting on the UI thread.
-bool app_closing() { return wxTheApp == nullptr || GUI::wxGetApp().is_closing(); }
+// Lynx: a plain wxApp (the tests) is not a GUI_App and has no closing state of its own.
+bool app_closing()
+{
+    if (wxTheApp == nullptr)
+        return true;
+    const auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+    return app != nullptr && app->is_closing();
+}
 
 // State of a call queued by run_on_ui_blocking(). It is at namespace scope because MSVC does not
 // find a function-local enumerator from the default member initializer of a local class in a template.
@@ -744,6 +785,197 @@ void plater_notification(GUI::NotificationManager::NotificationLevel notificatio
     });
 }
 
+// --------------------------------------------------------------------------
+// Lynx: orca.host.ui.call_after
+// --------------------------------------------------------------------------
+// The owner's code may still run: a script run whose UI is open, or a plugin that is loaded (or
+// still loading: its on_load() may queue a call). Not while the app or the plugin system closes.
+enum class CallAfterOwner { Gone, Loading, Live };
+CallAfterOwner call_after_owner_state(const std::string& plugin_key, const std::shared_ptr<PythonRunScope>& run)
+{
+    if (wxTheApp == nullptr || PluginManager::instance().is_shutting_down())
+        return CallAfterOwner::Gone;
+    // A plain wxApp (the tests) has no closing state of its own.
+    if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp); app != nullptr && app->is_closing())
+        return CallAfterOwner::Gone;
+    if (run)
+        return run->ui_closed() ? CallAfterOwner::Gone : CallAfterOwner::Live;
+    switch (PluginManager::instance().plugin_load_phase(plugin_key)) {
+    case PluginManager::LoadPhase::Loaded: return CallAfterOwner::Live;
+    case PluginManager::LoadPhase::Loading: return CallAfterOwner::Loading;
+    case PluginManager::LoadPhase::None: break;
+    }
+    return CallAfterOwner::Gone;
+}
+
+struct CallAfterTask
+{
+    CallablePtr                     holder;
+    std::shared_ptr<PythonRunScope> run;
+    std::string                     plugin_key;
+    std::string                     capability;
+    uint64_t                        generation = 0; // the plugin instance's, when queued (plugin code only)
+};
+
+void post_call_after(std::shared_ptr<CallAfterTask> task);
+
+// Per plugin key: which instance is current, and the calls queued while it loads. The generation
+// moves on when an instance goes (unload, or a load that did not commit), so a call queued by an
+// earlier instance never runs in a later one. Calls queued during a load are parked and posted by
+// PluginManager's load worker (PluginHostUi::plugin_load_finished), so nothing polls.
+class CallAfterInstances
+{
+public:
+    static CallAfterInstances& instance()
+    {
+        static CallAfterInstances instances;
+        return instances;
+    }
+    uint64_t generation(const std::string& plugin_key)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        return m_generation[plugin_key];
+    }
+    // The current instance goes: its parked calls are returned, to be dropped.
+    std::vector<std::shared_ptr<CallAfterTask>> retire(const std::string& plugin_key)
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        ++m_generation[plugin_key];
+        return take_locked(plugin_key);
+    }
+    // Load finished: a committed instance gets its parked calls posted; one that did not commit is retired.
+    void finished(const std::string& plugin_key, bool committed)
+    {
+        std::vector<std::shared_ptr<CallAfterTask>> tasks;
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            if (committed) {
+                m_released[plugin_key] = m_generation[plugin_key];
+            } else {
+                ++m_generation[plugin_key];
+            }
+            tasks = take_locked(plugin_key);
+        }
+        for (auto& task : tasks) {
+            if (committed)
+                post_call_after(std::move(task));
+            else
+                task->holder->disable();
+        }
+    }
+    // A call whose plugin is loading: parked until the load finishes, posted if it already has.
+    void park(std::shared_ptr<CallAfterTask> task)
+    {
+        bool post = false, drop = false;
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            const std::string& key = task->plugin_key;
+            drop = task->generation != m_generation[key];
+            post = !drop && m_released.count(key) > 0 && m_released[key] == task->generation;
+            if (!drop && !post)
+                m_tasks[key].push_back(task);
+        }
+        if (drop)
+            task->holder->disable();
+        else if (post)
+            post_call_after(std::move(task));
+    }
+
+private:
+    std::vector<std::shared_ptr<CallAfterTask>> take_locked(const std::string& plugin_key)
+    {
+        std::vector<std::shared_ptr<CallAfterTask>> tasks;
+        if (auto it = m_tasks.find(plugin_key); it != m_tasks.end()) {
+            tasks = std::move(it->second);
+            m_tasks.erase(it);
+        }
+        return tasks;
+    }
+
+    std::mutex                                                                  m_mtx;
+    std::unordered_map<std::string, uint64_t>                                   m_generation;
+    std::unordered_map<std::string, uint64_t>                                   m_released;
+    std::unordered_map<std::string, std::vector<std::shared_ptr<CallAfterTask>>> m_tasks;
+};
+
+// On the UI thread: calls the plugin's callable once, as the plugin, unless its instance went away or
+// unload disabled it. A plugin still loading gets its call once the load has committed.
+void run_call_after(const std::shared_ptr<CallAfterTask>& task)
+{
+    if (!task->holder->active.load(std::memory_order_acquire))
+        return;
+    if (!task->run && task->generation != CallAfterInstances::instance().generation(task->plugin_key)) {
+        task->holder->disable(); // queued by an instance that has gone since
+        return;
+    }
+    const CallAfterOwner state = call_after_owner_state(task->plugin_key, task->run);
+    if (state == CallAfterOwner::Loading) {
+        CallAfterInstances::instance().park(task);
+        return;
+    }
+    if (state == CallAfterOwner::Gone) {
+        task->holder->disable();
+        return;
+    }
+    const auto call = [&task]() {
+        if (!task->holder->active.load(std::memory_order_acquire))
+            return;
+        try {
+            task->holder->fn();
+        } catch (py::error_already_set& e) {
+            BOOST_LOG_TRIVIAL(error) << "orca.host.ui.call_after callback of " << task->plugin_key << " raised: " << e.what();
+            PyErr_Clear();
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "orca.host.ui.call_after callback of " << task->plugin_key << " raised: " << e.what();
+        }
+        task->holder->disable(); // drop the callable now, under the GIL
+    };
+    if (task->run) {
+        call_in_run(task->run, call);
+        return;
+    }
+    PythonGILState gil;
+    if (!gil)
+        return;
+    ScopedPluginAuditContext audit(task->plugin_key, task->capability);
+    call();
+}
+
+void post_call_after(std::shared_ptr<CallAfterTask> task)
+{
+    if (wxTheApp != nullptr)
+        wxTheApp->CallAfter([task = std::move(task)]() { run_call_after(task); });
+}
+
+bool ui_call_after(py::object fn)
+{
+    if (!PyCallable_Check(fn.ptr()))
+        throw py::type_error("call_after() takes a callable");
+    auto task        = std::make_shared<CallAfterTask>();
+    task->run        = owning_run();
+    task->plugin_key = PluginAuditManager::instance().current_plugin();
+    task->capability = PluginAuditManager::instance().current_capability();
+    if (!task->run && task->plugin_key.empty())
+        throw std::runtime_error("call_after() is for plugin and script code");
+    const std::string owner = task->run ? task->run->ui_owner() : task->plugin_key;
+    // The instance first, then bound, then the state: an unload that starts at any point after this
+    // line either disables the call (it is bound before the unload's mark) or retires its generation.
+    task->generation = CallAfterInstances::instance().generation(task->plugin_key);
+    task->holder     = make_holder(std::move(fn));
+    UiRegistry::instance().bind_callback(task->holder, owner);
+    py::gil_scoped_release nogil; // the plugin manager is asked; its lock is never held waiting for the GIL
+    switch (call_after_owner_state(task->plugin_key, task->run)) {
+    case CallAfterOwner::Gone: {
+        py::gil_scoped_acquire gil;
+        task->holder->disable();
+        return false;
+    }
+    case CallAfterOwner::Loading: CallAfterInstances::instance().park(std::move(task)); break;
+    case CallAfterOwner::Live: post_call_after(std::move(task)); break;
+    }
+    return true;
+}
+
 } // namespace
 
 std::function<void(const nlohmann::json&)> PluginHostUi::message_callback(pybind11::object fn)
@@ -754,6 +986,24 @@ std::function<void(const nlohmann::json&)> PluginHostUi::message_callback(pybind
 std::function<bool()> PluginHostUi::event_callback(pybind11::object fn)
 {
     return make_event_adapter(make_holder(std::move(fn)), owning_run(), "on_close");
+}
+
+void PluginHostUi::plugin_load_finished(const std::string& plugin_key)
+{
+    CallAfterInstances::instance().finished(plugin_key, PluginManager::instance().is_plugin_loaded(plugin_key));
+}
+
+std::function<void()> PluginHostUi::plugin_unloading(const std::string& plugin_key)
+{
+    // Only bookkeeping under the caller's lock; disabling takes the GIL, so it is left to the caller.
+    auto tasks     = CallAfterInstances::instance().retire(plugin_key);
+    auto callbacks = UiRegistry::instance().mark_unload(plugin_key);
+    return [tasks = std::move(tasks), callbacks = std::move(callbacks)]() {
+        for (const auto& task : tasks)
+            task->holder->disable();
+        for (const auto& callback : callbacks)
+            callback->disable();
+    };
 }
 
 void PluginHostUi::run_on_ui_thread(std::function<void()> fn)
@@ -771,6 +1021,17 @@ void PluginHostUi::RegisterBindings(pybind11::module_& host)
         "on the slicing worker thread, which the UI thread can itself be blocked waiting on, so a "
         "marshaled UI call from there can deadlock the application. Once the application is closing, a "
         "call from a background thread raises RuntimeError instead of waiting for the UI thread.");
+
+    // Lynx
+    ui.def("call_after", &ui_call_after, py::arg("fn"),
+           "Queue fn() to run once on the UI thread, soon after, and return at once: True when queued, False when "
+           "the plugin is not loaded or loading, or the application is closing. Callable from any thread, a "
+           "slicing hook included, since it never waits. fn runs under the GIL with the caller's plugin identity "
+           "and permissions; an exception it raises is logged and dropped. A call is dropped, never run, when "
+           "the plugin instance that made it is unloaded (disabled, reloaded, removed) or the application starts "
+           "closing before it runs. A call made while the plugin loads (from on_load()) runs once the load has "
+           "committed, and is dropped if it fails. Stop your threads in on_unload(): a thread left running into "
+           "the next load of the plugin is taken for that instance.");
 
     ui.def("message", &ui_message, py::arg("text"), py::arg("title") = "OrcaSlicer", py::arg("buttons") = "ok",
            py::arg("icon") = "info",
@@ -929,7 +1190,7 @@ void PluginHostUi::close_windows_for_plugin(const std::string& plugin_key)
     if (wxIsMainThread())
         teardown();
     else if (!app_closing())
-        GUI::wxGetApp().CallAfter(teardown);
+        wxTheApp->CallAfter(teardown); // Lynx: wxTheApp, so a plain wxApp (the tests) is not taken for a GUI_App
 }
 
 void PluginHostUi::end_run_modals(const std::string& owner)
@@ -949,7 +1210,7 @@ void PluginHostUi::end_run_modals(const std::string& owner)
     if (wxIsMainThread())
         end_modals();
     else if (!app_closing())
-        GUI::wxGetApp().CallAfter(end_modals);
+        wxTheApp->CallAfter(end_modals); // Lynx: as above
 }
 
 void PluginHostUi::close_run_windows(const std::string& owner)

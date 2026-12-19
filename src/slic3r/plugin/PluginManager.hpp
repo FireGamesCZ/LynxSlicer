@@ -246,6 +246,10 @@ public:
     // as a live plugin when cancellation is observed. A dialog racing with cancellation may still
     // appear or remain open, but its answer is discarded unless the commit already won.
     bool is_plugin_load_cancelled(const std::string& plugin_key) const;
+    // Lynx: loaded, or loading and not cancelled, read together under one lock, so a load that
+    // commits between two separate queries is never seen as neither.
+    enum class LoadPhase { None, Loading, Loaded };
+    LoadPhase plugin_load_phase(const std::string& plugin_key) const;
     void wait_for_all_plugin_loads() const;
     bool wait_for_all_plugin_loads(std::chrono::milliseconds timeout) const; // false on timeout
     bool wait_for_plugin_load(const std::string& plugin_key, std::chrono::milliseconds timeout, std::string& error) const;

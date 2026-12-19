@@ -267,7 +267,16 @@ bool normalize_network_permission(const std::string& raw, std::string& normalize
         }
     }
     if (value.find('*') != std::string::npos) {
-        error = _L("Network permissions do not support wildcards. Enter one full http:// or https:// URL.");
+        // Lynx: a final "/*" is the request-only form, "scheme://host/*" (PluginAuditManager::is_http_request_grant).
+        if (value.size() > 2 && value.find('*') == value.size() - 1 && value[value.size() - 2] == '/') {
+            if (!normalize_network_permission(value.substr(0, value.size() - 2), normalized, error))
+                return false;
+            normalized += "/*";
+            return true;
+        }
+        // TRN "/*" is typed as shown. A permission ending in it allows web requests only, not other connections.
+        error = _L("A network permission may use \"*\" only as a final \"/*\", which allows requests to every path "
+                   "of the host and no other connection. Enter one full http:// or https:// URL.");
         return false;
     }
 

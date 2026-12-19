@@ -551,6 +551,10 @@ void bind_python_api(pybind11::module_& m)
                       "For PrintJobStarted of a project plate: JSON object mapping each filament id (1-based, as\n"
                       "in the slice statistics) to the printer slot it was sent to ('ext', 'ext2' or\n"
                       "'ams<ams id>-<tray id>'). Empty when unknown.")
+        // Lynx
+        .def_readonly("upload_name", &LifecycleEventContext::upload_name,
+                      "For UploadStarted and UploadFinished: the file's name on the print host, the name the\n"
+                      "printer reports the job by (name is the local temporary file's). Empty when unknown.")
         .def_readonly("dirty", &LifecycleEventContext::dirty,
                       "For ProjectDirtyChanged, True when the project now has unsaved changes.");
 
@@ -816,7 +820,11 @@ after schema, or as handler= on its own. changes=False marks an operation that o
             std::vector<std::string> normalized_network;
             normalized_network.reserve(network.size());
             for (const std::string& url : network) {
-                const std::string normalized = PluginAuditManager::normalize_network_url(url);
+                // Lynx: "<url>/*" asks for requests only (a request grant), kept as "scheme://host/*".
+                const bool        requests_only = url.size() > 2 && url.compare(url.size() - 2, 2, "/*") == 0;
+                const std::string host          = PluginAuditManager::normalize_network_url(
+                    requests_only ? url.substr(0, url.size() - 2) : url);
+                const std::string normalized    = requests_only && !host.empty() ? host + "/*" : host;
                 if (normalized.empty())
                     throw py::value_error(
                         "request_permissions(network=...) requires an http:// or https:// URL with a host");
