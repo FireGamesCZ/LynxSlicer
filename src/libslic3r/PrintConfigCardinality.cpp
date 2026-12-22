@@ -93,6 +93,7 @@ static const std::set<std::string> custom_keys = {
     "other_layers_print_sequence",
     "material_correction",
     "relative_correction",
+    "gcode_substitutions",
     "post_process",
     "wipe_tower_x",
     "wipe_tower_y",

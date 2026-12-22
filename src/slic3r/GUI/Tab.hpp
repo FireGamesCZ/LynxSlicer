@@ -35,6 +35,7 @@
 #include <wx/string.h>
 #include <wx/treectrl.h>
 #include <wx/imaglist.h>
+#include <wx/weakref.h>
 
 #include <map>
 #include <optional>
@@ -52,6 +53,7 @@
 //BBS: GUI refactor
 #include "Notebook.hpp"
 #include "ParamsPanel.hpp"
+#include "Widgets/Button.hpp"
 #include "Widgets/TextInput.hpp"
 #include "Widgets/CheckBox.hpp" // ORCA
 #include "Widgets/LabeledCheckBox.hpp" // ORCA
@@ -738,6 +740,9 @@ public:
 private:
 	ogStaticText*	m_recommended_thin_wall_thickness_description_line = nullptr;
 	ogStaticText*	m_top_bottom_shell_thickness_explanation = nullptr;
+	// Opens the G-code substitutions and shows their count, while its page is built.
+	wxWeakRef<Button>	m_substitutions_button;
+	void		update_substitutions_button();
 };
 
 class TabPrintModel : public TabPrint

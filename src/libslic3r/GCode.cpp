@@ -11,6 +11,7 @@
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
 #include "GCode/CoolingBuffer.hpp"
+#include "GCode/FindReplace.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 #include "CustomGCode.hpp"
 #include "GCode/TimelapsePosPicker.hpp"
@@ -4485,6 +4486,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // adds tags for time estimators
     file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::First_Line_M73_Placeholder, m_writer.is_bbl_printers()).c_str());
 
+    // The G-code substitutions apply from here to the end G-code. The header, thumbnails, config block, statistics and
+    // the M73 placeholders are written without them.
+    std::optional<GCodeFindReplace> find_replace;
+    if (! print.config().gcode_substitutions.empty()) {
+        find_replace.emplace(print.config().gcode_substitutions.values);
+        file.set_find_replace(&*find_replace, m_writer.is_bbl_printers());
+    }
+
     // Emit machine envelope limits for the Marlin firmware.
     this->print_machine_envelope(file, print);
 
@@ -5029,6 +5038,12 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         if (activate_air_filtration_on_completion)
             file.write(m_writer.set_exhaust_fan(complete_print_exhaust_fan_speed));
     }
+
+    file.set_find_replace(nullptr);
+    if (file.substitution_changed_tags())
+        print.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            _u8L("A G-code substitution changed comments that mark layers, line types or other parts of the print. "
+                 "The preview, the layer count and the estimated print time may be wrong."));
 
     // adds tags for time estimators
     file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Last_Line_M73_Placeholder, m_writer.is_bbl_printers()).c_str());
@@ -9404,10 +9419,30 @@ void GCode::GCodeOutputStream::close()
     }
 }
 
+std::string GCode::GCodeOutputStream::substitute(const std::string &gcode)
+{
+    if (gcode.empty())
+        return gcode;
+    std::string out = m_find_replace->process_layer(gcode);
+    if (out == gcode)
+        return out;
+    // The next block starts on a line of its own.
+    if (! out.empty() && out.back() != '\n' && gcode.back() == '\n')
+        out += '\n';
+    if (! m_substitution_changed_tags) {
+        std::vector<std::string> before, after;
+        GCodeProcessor::contains_reserved_tags(gcode, std::numeric_limits<unsigned int>::max(), before, m_bbl_tags);
+        GCodeProcessor::contains_reserved_tags(out, std::numeric_limits<unsigned int>::max(), after, m_bbl_tags);
+        m_substitution_changed_tags = before != after;
+    }
+    return out;
+}
+
 void GCode::GCodeOutputStream::write(const char *what)
 {
     if (what != nullptr) {
-        const char* gcode = what;
+        const std::string substituted = m_find_replace ? this->substitute(what) : std::string();
+        const char* gcode = m_find_replace ? substituted.c_str() : what;
         // writes string to file
         const size_t len = ::strlen(gcode);
         errno = 0;

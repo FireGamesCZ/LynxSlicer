@@ -120,6 +120,7 @@
 #include "BedShapeDialog.hpp"
 #include "libslic3r/GCode/Thumbnails.hpp"
 #include "WipeTowerDialog.hpp"
+#include "GCodeSubstitutionsDialog.hpp"
 #include "SmallAreaInfillFlowCompensationDialog.hpp"
 
 
@@ -4010,6 +4011,25 @@ void TabPrint::build()
         option.opt.height = 15;
         optgroup->append_single_option_line(option, "others_settings_g_code_output#change-extrusion-role-g-code");
 
+        optgroup = page->new_optgroup(L("G-code Substitutions"), L"param_gcode");
+        create_line_with_widget(optgroup.get(), "gcode_substitutions", "", [this](wxWindow* parent) {
+            m_substitutions_button = new Button(parent, _L("Configure") + dots);
+            m_substitutions_button->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+            m_substitutions_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                const std::vector<std::string> values = m_config->option<ConfigOptionStrings>("gcode_substitutions")->values;
+                GCodeSubstitutionsDialog dlg(this, values);
+                if (dlg.ShowModal() == wxID_OK && dlg.values() != values) {
+                    load_key_value("gcode_substitutions", dlg.values());
+                    update_changed_ui();
+                }
+            });
+            update_substitutions_button();
+
+            auto sizer = new wxBoxSizer(wxHORIZONTAL);
+            sizer->Add(m_substitutions_button);
+            return sizer;
+        });
+
         optgroup = page->new_optgroup(L("Post-processing Scripts"), L"param_gcode", 0);
         option = optgroup->get_option("post_process");
         option.opt.full_width = true;
@@ -4074,9 +4094,18 @@ void TabPrint::update_description_lines()
 
 }
 
+void TabPrint::update_substitutions_button()
+{
+    if (!m_substitutions_button)
+        return;
+    const size_t count = m_config->option<ConfigOptionStrings>("gcode_substitutions")->values.size() / 4;
+    m_substitutions_button->SetLabel(count == 0 ? _L("Configure") + dots : wxString::Format(_L("Configure (%d)"), int(count)));
+}
+
 void TabPrint::toggle_options()
 {
     if (!m_active_page) return;
+    update_substitutions_button();
     // BBS: whether the preset is Bambu Lab printer
     if (m_preset_bundle) {
         bool is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();

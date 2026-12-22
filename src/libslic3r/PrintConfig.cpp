@@ -7023,6 +7023,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
     
+    def = this->add("gcode_substitutions", coStrings);
+    def->label = L("G-code substitutions");
+    def->tooltip = L("Find / replace patterns in G-code lines and substitute them.\n\n"
+                     "The rules are applied in order to each layer and to the start and end G-code, before the print time is estimated. "
+                     "The file header, the thumbnails and the saved settings are not changed.\n\n"
+                     "The preview and the time estimate read comments that name the layers and the line types. "
+                     "Rules that change these comments make them wrong.");
+    // One list of rules, not one value per extruder.
+    def->gui_flags = "serialized";
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionStrings());
+
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");
     def->tooltip = L("If you want to process the output G-code through custom scripts, "

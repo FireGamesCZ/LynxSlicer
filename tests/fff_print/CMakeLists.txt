@@ -16,6 +16,7 @@ add_executable(${_TEST_NAME}_tests
 	test_filament_grouping.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
+	test_gcode_find_replace.cpp
 	test_gcode_processor.cpp
 	test_gcode_statistics.cpp
 	test_gcode_timing.cpp

@@ -60,6 +60,7 @@ namespace Slic3r {
 
 // Forward declarations.
 class GCode;
+class GCodeFindReplace;
 struct WipeInwardSupport;
 
 namespace CustomGCode{ struct Item; }
@@ -445,6 +446,12 @@ protected:
         // The OS error of the first failed write or flush, empty if none.
         std::string last_error() const;
 
+        // Runs what is written through the G-code substitutions, until called with nullptr.
+        // `bbl_tags` selects the reserved comments to watch, see substitution_changed_tags().
+        void set_find_replace(const GCodeFindReplace *find_replace, bool bbl_tags = false) { m_find_replace = find_replace; m_bbl_tags = bbl_tags; }
+        // Whether a substitution added, removed or changed a comment that the G-code processor reads.
+        bool substitution_changed_tags() const { return m_substitution_changed_tags; }
+
         void flush();
         void close();
 
@@ -464,6 +471,11 @@ protected:
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
+        const GCodeFindReplace *m_find_replace { nullptr };
+        bool m_bbl_tags { false };
+        bool m_substitution_changed_tags { false };
+
+        std::string substitute(const std::string &gcode);
     };
 
     // Virtual hooks for belt printer subclass (BeltGCode).

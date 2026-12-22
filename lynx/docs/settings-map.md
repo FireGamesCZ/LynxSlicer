@@ -5,21 +5,23 @@ Compared `src/libslic3r/PrintConfig.cpp` of PrusaSlicer 2.9.7 (`stable`, 450d70d
 | | Keys |
 |---|---|
 | PrusaSlicer 2.9.7 | 563 |
-| OrcaSlicer | 996 |
-| Same key in both | 299 |
-| PrusaSlicer only | 264 |
+| OrcaSlicer | 997 |
+| Same key in both | 300 |
+| PrusaSlicer only | 263 |
 
-The 264 PrusaSlicer-only keys split into:
+The counts include the keys ported to LynxSlicer since: `gcode_substitutions` (2026-12-22, same key and values; "whole word" with a regular expression also covers each alternative of `a|b`).
+
+The 263 PrusaSlicer-only keys split into:
 
 | Group | Keys |
 |---|---|
 | Renamed in Orca, same purpose | 122 |
 | Renamed, behaves differently | 40 |
-| Missing in Orca (FFF) | 39 |
+| Missing in Orca (FFF) | 38 |
 | SLA only | 34 |
 | Not user settings | 29 |
 
-**How reliable this is.** The split was done by hand from knowledge of both code bases. For every renamed key the Orca target was checked to exist; whether it behaves the same was not tested. "Missing" means no equivalent key was found, not that the slicing behaviour is absent. The 299 keys with the same name were not compared for behaviour either. Verify each key when it is implemented.
+**How reliable this is.** The split was done by hand from knowledge of both code bases. For every renamed key the Orca target was checked to exist; whether it behaves the same was not tested. "Missing" means no equivalent key was found, not that the slicing behaviour is absent. The other 299 keys with the same name were not compared for behaviour either. Verify each key when it is implemented.
 
 ## Renamed, same purpose
 
@@ -204,7 +206,6 @@ Priority is a first guess at how much a PrusaSlicer user would notice.
 | `cooling_slowdown_logic` | Cooling slowdown logic | high | used by current Prusa filament profiles |
 | `filament_infill_max_crossing_speed` | Max crossing infill speed | high |  |
 | `filament_infill_max_speed` | Max non-crossing infill speed | high | used by current Prusa filament profiles |
-| `gcode_substitutions` | G-code substitutions | high | find/replace on generated G-code |
 | `overhang_fan_speed_0` | speed for 0% overlap (bridge) | high | dynamic fan speed by overhang, 4 steps |
 | `overhang_fan_speed_1` | speed for 25% overlap | high |  |
 | `overhang_fan_speed_2` | speed for 50% overlap | high |  |

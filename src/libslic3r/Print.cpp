@@ -107,6 +107,7 @@
 #include "nlohmann/json.hpp"
 
 #include "GCode/ConflictChecker.hpp"
+#include "GCode/FindReplace.hpp"
 
 #include <codecvt>
 #include "Format/STEP.hpp"
@@ -300,6 +301,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "machine_end_gcode",
         "printing_by_object_gcode",
         "filament_end_gcode",
+        "gcode_substitutions",
         "post_process",
         // "plugins" is the derived manifest backing the plugin-picker options; on its own it only
         // affects G-code export. The specific option (e.g. slicing_pipeline_plugin) drives any re-slice.
@@ -2245,6 +2247,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    if (!m_config.gcode_substitutions.empty())
+        try {
+            GCodeFindReplace check(m_config.gcode_substitutions.values);
+        } catch (const RuntimeError &ex) {
+            StringObjectException err;
+            err.string  = ex.what();
+            err.opt_key = "gcode_substitutions";
+            return err;
+        }
 
     // A lane_feeds list that does not parse gives the topology no unit, so it is an error.
     const std::string &lane_feeds_text = m_config.lane_feeds.value;

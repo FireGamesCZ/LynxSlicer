@@ -275,6 +275,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/FileArchiveDialog.cpp
     GUI/FileArchiveDialog.hpp
     GUI/format.hpp
+    GUI/GCodeSubstitutionsDialog.cpp
+    GUI/GCodeSubstitutionsDialog.hpp
     GUI/GCodeViewer.cpp
     GUI/GCodeViewer.hpp
     GUI/Gizmos/GizmoObjectManipulation.cpp

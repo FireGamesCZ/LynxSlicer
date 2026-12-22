@@ -1460,6 +1460,7 @@ static std::vector<std::string> s_Preset_print_options{
     "wall_distribution_count",
     "min_feature_size",
     "min_bead_width",
+    "gcode_substitutions",
     "post_process",
     "slicing_pipeline_plugin",
     "plugins",
