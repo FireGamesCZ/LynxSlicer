@@ -23,6 +23,7 @@ contract, and the source is `src/slic3r/plugin/host/PluginHost*.cpp`.
 | `app_info()` | dict: version, build, mode, language, app_config_version, stealth_mode, is_signed_in, is_bambu_signed_in, network_plugin_version, network_plugin_error. UI thread only. |
 | `gl_info()` | OpenGL vendor/renderer/version/glsl_version/core_profile, or None before the 3D view exists. |
 | `selected_printer()` | dict: agent, model_id, connection, online, connected, firmware; None when none is selected. UI thread only. |
+| `printers()` | LynxSlicer only. The user's own Bambu printers: list of dicts dev_id, name, model, connection, online, selected; empty until the device list has loaded. UI thread only. |
 
 Several accessors are UI-thread only and raise `RuntimeError` elsewhere. The Script worker is not
 the UI thread.

@@ -153,6 +153,32 @@ py::object selected_printer()
     return std::move(out);
 }
 
+// Lynx: the user's own Bambu printers, so a plug-in can offer them instead of asking for a serial number. Unlike
+// selected_printer() this names them; addresses, access codes and user ids stay out.
+py::list printers()
+{
+    GUI::GUI_App& app = current_app();
+    require_main_thread("printers");
+    py::list       out;
+    DeviceManager* devices = app.getDeviceManager();
+    if (devices == nullptr)
+        return out;
+    const MachineObject* selected = devices->get_selected_machine();
+    for (const auto& [dev_id, machine] : devices->get_my_machine_list(BBL_PRINTER_AGENT_ID)) {
+        if (machine == nullptr || dev_id.empty())
+            continue;
+        py::dict p;
+        p["dev_id"]     = dev_id;
+        p["name"]       = machine->get_dev_name();
+        p["model"]      = GUI::into_u8(machine->get_printer_type_display_str());
+        p["connection"] = machine->connection_type();
+        p["online"]     = machine->is_online();
+        p["selected"]   = machine == selected;
+        out.append(std::move(p));
+    }
+    return out;
+}
+
 // Live state of a printer by dev_id. Only the dev_id the caller passed is echoed: no name, address,
 // access code or user id, like selected_printer(). The audit hook judges Python-level events and
 // host APIs follow their own contract (see plugin-permissions.md), so there is no permission check.
@@ -280,6 +306,10 @@ void host_bindings::register_app(py::module_& host)
              "device list; model_id and firmware are empty for non-Bambu agents. None when none is selected. Print hosts "
              "configured in the printer preset (OctoPrint and the like) are not in the device list. UI thread only: from "
              "a worker thread, where script_run scripts run, it raises RuntimeError.");
+    host.def("printers", &printers,
+             "The user's own Bambu printers of the device list, cloud-bound or on the LAN with a saved access code: a list of "
+             "{dev_id, name, model (display name, may be empty), connection ('lan', 'cloud' or empty), online, selected (the one chosen in the device list)}. Empty until the "
+             "device list has loaded after the start or a sign-in. UI thread only: from a worker thread it raises RuntimeError.");
     host.def("device_status", &device_status, py::arg("dev_id"),
              "Live state of the printer dev_id, or None when it is unknown: state (as the printer reports it, e.g. IDLE, "
              "RUNNING, PAUSE, FINISH, FAILED), percent, layer and total_layers (None when unknown: layer 0, no layer "
