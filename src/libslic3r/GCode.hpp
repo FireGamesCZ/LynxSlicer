@@ -855,7 +855,7 @@ protected:
     //resonance avoidance
     bool                                m_resonance_avoidance; 
     // If enabled, the G-code generator will put following comments at the ends
-    // of the G-code lines: _EXTRUDE_SET_SPEED, _WIPE, _OVERHANG_FAN_START, _OVERHANG_FAN_END
+    // of the G-code lines: _EXTRUDE_SET_SPEED, _WIPE, _KEEP_SPEED, _OVERHANG_FAN_START, _OVERHANG_FAN_END
     // Those comments are received and consumed (removed from the G-code) by the CoolingBuffer.pm Perl module.
     bool                                m_enable_cooling_markers;
     
@@ -871,6 +871,8 @@ protected:
     // ORCA: The dynamic fan speed the overhang fan is on at, or -1, and the filament of the last overhang fan marker.
     int                                 m_dynamic_fan_speed { -1 };
     unsigned int                        m_dynamic_fan_filament { 0 };
+    // ORCA: The wall being extruded is an outer wall or the first inner wall, whose speed the consistent surface slowdown keeps.
+    bool                                m_first_two_walls { false };
     // Markers for the Pressure Equalizer to recognize the extrusion type.
     // The Pressure Equalizer removes the markers from the final G-code.
     bool                                m_enable_extrusion_role_markers;

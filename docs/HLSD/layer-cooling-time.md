@@ -69,6 +69,30 @@ search stops after six estimates. If it ends short of the target with a longer c
 that candidate. It also stops when the minimum print speed caps the slowdown, which the time at the feed rates
 shows when it no longer grows.
 
+### What slows down first
+
+`cooling_slowdown_logic` is a filament setting. With uniform cooling, the common speed cap applies to every
+extrusion of the filament. With consistent surface, the outer wall and the first inner wall, with their overhangs,
+keep their speed:
+
+1. The other extrusions slow down to the target, or to the minimum print speed if they cannot reach it.
+2. Only then do the kept walls slow down, with a common cap of their own.
+
+Both steps run inside each step of the scale search, so the layer still reaches its minimum time whenever the
+minimum print speeds allow it. The choice is made for each extrusion, so filaments with different logics share a
+layer: the uniform filament slows down whole in the first step. `dont_slow_down_outer_wall` takes the outer wall out
+of both steps. A minimum print speed below 1 mm/s counts as 1 mm/s in such a layer: without a limit, the first step
+would slow a few short extrusions to a standstill instead of leaving the rest to the walls.
+
+`cooling_perimeter_transition_distance` keeps the speed of the last stretch of slowed extrusion before a kept wall,
+and at the end of the filament's extrusions on the layer, as the next layer starts with walls. The stretch belongs to
+the kept walls: it slows down in the second step. Where it starts inside a move, the move is cut in two, but the cut
+is only written when the two parts print at different speeds. A cut within 0.01 mm of an end of the move goes to
+that end instead: a part that ends where it starts would print an arc as a full circle.
+
+`GCode` marks the kept walls with a `;_KEEP_SPEED` comment on the line that sets their feed rate, and the
+`PressureEqualizer` passes it on.
+
 ## Fan
 
 The fan interpolates on the estimate of the layer as it is printed, after the slowdown. This is the normal fan speed

@@ -9246,8 +9246,10 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 if (defer_unsupported && waits_for_infill(ee) != unsupported_loops_only)
                     continue;
                 const size_t size_before = gcode.size();
+                m_first_two_walls = ee->inset_idx >= 0 ? ee->inset_idx <= 1 : is_outer_wall(*ee);
                 gcode += this->extrude_entity(*ee, "perimeter", -1., region.perimeters,
                                              wipe_support ? &*wipe_support : nullptr);
+                m_first_two_walls = false;
                 // Orca: set once the whole wall is down, so a gap between its paths is not a travel off it.
                 // A loop shorter than the seam gap prints nothing and leaves the flag alone. m_config still
                 // holds the wall's own region and the calibration overrides.
@@ -10339,6 +10341,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         comment = ";_EXTRUDE_SET_SPEED";
         if (is_external_perimeter(path.role()))
             comment += ";_EXTERNAL_PERIMETER";
+        if (m_first_two_walls && m_config.cooling_slowdown_logic.get_at(m_writer.filament()->id()) == int(CoolingSlowdownLogicType::ConsistentSurface))
+            comment += ";_KEEP_SPEED";
     }
 
     // Change fan speed based on current extrusion role

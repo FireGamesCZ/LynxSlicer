@@ -5539,6 +5539,8 @@ void TabFilament::build()
         optgroup->append_line(line);
         optgroup->append_single_option_line("reduce_fan_stop_start_freq", "material_cooling#keep-fan-always-on");
         optgroup->append_single_option_line("slow_down_for_layer_cooling", "material_cooling#slow-printing-down-for-better-layer-cooling");
+        optgroup->append_single_option_line("cooling_slowdown_logic");
+        optgroup->append_single_option_line("cooling_perimeter_transition_distance");
         optgroup->append_single_option_line("dont_slow_down_outer_wall", "material_cooling#dont-slow-down-outer-walls");
         optgroup->append_single_option_line("slow_down_min_speed", "material_cooling#min-print-speed");
 
@@ -5768,7 +5770,12 @@ void TabFilament::toggle_options()
 
         // Orca: toggle dont slow down for external perimeters if
         bool has_slow_down_for_layer_cooling = m_config->opt_bool("slow_down_for_layer_cooling", 0);
-        toggle_option("dont_slow_down_outer_wall", has_slow_down_for_layer_cooling, -1, _L("Enable slowing down for layer cooling to use this setting."));
+        const wxString slow_down_reason = _L("Enable slowing down for layer cooling to use this setting.");
+        for (auto el : {"dont_slow_down_outer_wall", "cooling_slowdown_logic"})
+            toggle_option(el, has_slow_down_for_layer_cooling, -1, slow_down_reason);
+        const bool consistent_surface = m_config->opt_enum("cooling_slowdown_logic", 0) == int(CoolingSlowdownLogicType::ConsistentSurface);
+        toggle_option("cooling_perimeter_transition_distance", has_slow_down_for_layer_cooling && consistent_surface, -1,
+            has_slow_down_for_layer_cooling ? _L("Choose the consistent surface slowdown logic to use this setting.") : slow_down_reason);
 
         // ORCA: First layer fan speed override only makes sense when no layers are gated off ("No cooling for
         // the first" == 0). Otherwise the override would set layer 0 to a non-zero value while the gate forces

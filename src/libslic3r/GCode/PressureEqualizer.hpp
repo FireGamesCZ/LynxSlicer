@@ -97,6 +97,8 @@ private:
     // Indicate if extrude set speed block was opened using the tag ";_EXTRUDE_SET_SPEED"
     // or not (not opened, or it was closed using the tag ";_EXTRUDE_END").
     bool                            opened_extrude_set_speed_block = false;
+    // The opened block has the ";_KEEP_SPEED" tag of the CoolingBuffer.
+    bool                            m_keep_speed = false;
 
     enum GCodeLineType {
         GCODELINETYPE_INVALID,
@@ -180,6 +182,7 @@ private:
 
         bool        extrude_set_speed_tag = false;
         bool        extrude_end_tag       = false;
+        bool        keep_speed            = false;
     };
 
     // Output buffer will only grow. It will not be reallocated over and over.

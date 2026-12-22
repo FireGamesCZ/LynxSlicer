@@ -2401,3 +2401,32 @@ TEST_CASE("Dynamic fan speeds are filament settings that survive saving", "[Conf
     for (const auto &[key, value] : values)
         CHECK(loaded.opt_serialize(key) == value);
 }
+
+// The keys, values and defaults are PrusaSlicer's, so its filament profiles carry over.
+TEST_CASE("The slowdown logic settings are filament settings that survive saving", "[Config]")
+{
+    const DynamicPrintConfig defaults = DynamicPrintConfig::full_print_config();
+    CHECK(defaults.opt_serialize("cooling_slowdown_logic") == "uniform_cooling");
+    CHECK(defaults.opt_serialize("cooling_perimeter_transition_distance") == "0");
+
+    const std::vector<std::pair<std::string, std::string>> values {
+        { "cooling_slowdown_logic", "consistent_surface,uniform_cooling" }, { "cooling_perimeter_transition_distance", "12.5,0" },
+    };
+    DynamicPrintConfig config;
+    for (const auto &[key, value] : values) {
+        const std::vector<std::string> &options = Preset::filament_options();
+        CHECK(std::find(options.begin(), options.end(), key) != options.end());
+        config.set_deserialize_strict(key, value);
+    }
+    // A filament preset and the settings of a 3mf project are both written this way.
+    const std::string from = GENERATE("User", "project");
+    ScopedTemporaryFile file(".json");
+    config.save_to_json(file.string(), "cooling", from, "1.0.0.0");
+    DynamicPrintConfig loaded;
+    ConfigSubstitutionContext context(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(loaded.load_from_json(file.string(), context, true, key_values, reason) == 0);
+    for (const auto &[key, value] : values)
+        CHECK(loaded.opt_serialize(key) == value);
+}

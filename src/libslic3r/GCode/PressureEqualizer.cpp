@@ -29,6 +29,7 @@ static const std::string EXTRUSION_ROLE_TAG = ";_EXTRUSION_ROLE:";
 static const std::string EXTRUDE_END_TAG = ";_EXTRUDE_END";
 static const std::string EXTRUDE_SET_SPEED_TAG = ";_EXTRUDE_SET_SPEED";
 static const std::string EXTERNAL_PERIMETER_TAG = ";_EXTERNAL_PERIMETER";
+static const std::string KEEP_SPEED_TAG = ";_KEEP_SPEED";
 
 // For how many GCode lines back will adjust a flow rate from the latest line.
 // Bigger values affect the GCode export speed a lot, and smaller values could
@@ -302,10 +303,12 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
     const bool found_extrude_end_tag = boost::contains(str_line, EXTRUDE_END_TAG);
     assert(!found_extrude_set_speed_tag || !found_extrude_end_tag);
 
-    if (found_extrude_set_speed_tag)
+    if (found_extrude_set_speed_tag) {
         this->opened_extrude_set_speed_block = true;
-    else if (found_extrude_end_tag)
+        m_keep_speed = boost::contains(str_line, KEEP_SPEED_TAG);
+    } else if (found_extrude_end_tag)
         this->opened_extrude_set_speed_block = false;
+    buf.keep_speed = m_keep_speed;
 
     // Parse the G-code line, store the result into the buf.
     switch (toupper(*line ++)) {
@@ -952,6 +955,8 @@ void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_fee
     feedrate_formatter.emit_string(std::string(EXTRUDE_SET_SPEED_TAG.data(), EXTRUDE_SET_SPEED_TAG.length()));
     if (line.extrusion_role == ExtrusionRole::erExternalPerimeter)
         feedrate_formatter.emit_string(std::string(EXTERNAL_PERIMETER_TAG.data(), EXTERNAL_PERIMETER_TAG.length()));
+    if (line.keep_speed)
+        feedrate_formatter.emit_string(KEEP_SPEED_TAG);
     push_to_output(feedrate_formatter);
 
     GCodeG1Formatter extrusion_formatter(high_precision);

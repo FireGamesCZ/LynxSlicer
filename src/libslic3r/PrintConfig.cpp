@@ -741,6 +741,12 @@ static const t_config_enum_values s_keys_map_OverhangFanThreshold = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(OverhangFanThreshold)
 
+static const t_config_enum_values s_keys_map_CoolingSlowdownLogicType = {
+    { "uniform_cooling",    int(CoolingSlowdownLogicType::UniformCooling) },
+    { "consistent_surface", int(CoolingSlowdownLogicType::ConsistentSurface) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(CoolingSlowdownLogicType)
+
 // BBS
 static const t_config_enum_values s_keys_map_BedType = {
     { "Default Plate",      btDefault },
@@ -4064,6 +4070,28 @@ void PrintConfigDef::init_fff_params()
                      "2. To avoid changes in external wall speed which may create slight wall artifacts that appear like Z banding\n"
                      "3. To avoid printing at speeds which cause VFAs (fine artifacts) on the external walls");
     def->set_default_value(new ConfigOptionBools { false });
+
+    def = this->add("cooling_slowdown_logic", coEnums);
+    def->label = L("Cooling slowdown logic");
+    def->tooltip = L("Which extrusions slow down when a layer is shorter than its minimum time.\n\n"
+                     "Uniform cooling: the fastest extrusions first, whatever they are.\n"
+                     "Consistent surface: the outer wall and the first inner wall keep their speed, for an even surface, and everything else "
+                     "slows down instead. These walls only slow down when the layer is still too short with everything else at the minimum "
+                     "print speed. The outer wall never slows down with \"Don't slow down outer walls\".");
+    def->enum_keys_map = &ConfigOptionEnum<CoolingSlowdownLogicType>::get_enum_values();
+    def->enum_values.emplace_back("uniform_cooling");
+    def->enum_values.emplace_back("consistent_surface");
+    def->enum_labels.emplace_back(L("Uniform cooling"));
+    def->enum_labels.emplace_back(L("Consistent surface"));
+    def->set_default_value(new ConfigOptionEnumsGeneric{ int(CoolingSlowdownLogicType::UniformCooling) });
+
+    def = this->add("cooling_perimeter_transition_distance", coFloats);
+    def->label = L("Wall transition distance");
+    def->tooltip = L("How far before a wall that keeps its speed, and before the end of the layer, slowed down extrusions return to their own speed. "
+                     "This gives the flow time to settle before the visible wall. Used by the consistent surface slowdown logic.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->set_default_value(new ConfigOptionFloats{ 0. });
 
     def = this->add("fan_cooling_layer_time", coFloats);
     def->label = L("Layer time");

@@ -5,21 +5,22 @@ Compared `src/libslic3r/PrintConfig.cpp` of PrusaSlicer 2.9.7 (`stable`, 450d70d
 | | Keys |
 |---|---|
 | PrusaSlicer 2.9.7 | 563 |
-| OrcaSlicer | 1002 |
-| Same key in both | 305 |
-| PrusaSlicer only | 258 |
+| OrcaSlicer | 1004 |
+| Same key in both | 307 |
+| PrusaSlicer only | 256 |
 
 The counts include the keys ported to LynxSlicer since: `gcode_substitutions` (2026-12-22, same key and values; "whole word" with a regular expression also covers each alternative of `a|b`); on 2026-12-22 also, with the same keys, values and defaults:
 
 - `enable_dynamic_fan_speeds`, `overhang_fan_speed_0` to `overhang_fan_speed_3`: for walls they replace `overhang_fan_threshold`; bridges keep `overhang_fan_speed` and `internal_bridge_fan_speed`. They need `enable_overhang_bridge_fan`. The ramp to `full_fan_speed_layer` scales them, where PrusaSlicer holds them at the normal fan speed.
+- `cooling_slowdown_logic`, `cooling_perimeter_transition_distance`: the transition comes before every wall that keeps its speed, not only at the end of the layer, and each filament follows its own logic.
 
-The 258 PrusaSlicer-only keys split into:
+The 256 PrusaSlicer-only keys split into:
 
 | Group | Keys |
 |---|---|
 | Renamed in Orca, same purpose | 122 |
 | Renamed, behaves differently | 39 |
-| Missing in Orca (FFF) | 34 |
+| Missing in Orca (FFF) | 32 |
 | SLA only | 34 |
 | Not user settings | 29 |
 
@@ -203,8 +204,6 @@ Priority is a first guess at how much a PrusaSlicer user would notice.
 | PrusaSlicer key | Label | Priority | Note |
 |---|---|---|---|
 | `binary_gcode` | Supports binary G-code | high | bgcode export; Prusa printers also accept plain G-code |
-| `cooling_perimeter_transition_distance` | Perimeter transition distance | high | goes with the above |
-| `cooling_slowdown_logic` | Cooling slowdown logic | high | used by current Prusa filament profiles |
 | `filament_infill_max_crossing_speed` | Max crossing infill speed | high |  |
 | `filament_infill_max_speed` | Max non-crossing infill speed | high | used by current Prusa filament profiles |
 | `automatic_extrusion_widths` | Automatic extrusion widths calculation | medium |  |

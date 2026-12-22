@@ -10,7 +10,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <iomanip>
 #include <map>
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -742,4 +744,424 @@ TEST_CASE("A dynamic fan speed ends with its filament", "[Cooling][MultiFilament
     CHECK(ironing_fans == std::set<int>{ ironing_fan });
     CHECK(fans[0] == std::set<int>{ 60 });
     CHECK(fans[1] == std::set<int>{ second_fan });
+}
+
+static constexpr double kept_outer_speed = 60.;
+static constexpr double kept_inner_speed = 120.;
+static constexpr double other_speed      = 200.;
+static constexpr double slowest_speed    = 10.;
+
+// Three walls and infill on every layer, printed at the speeds above. The accelerations are high,
+// so that the layers of a 20 mm cube take about 4 s.
+static DynamicPrintConfig consistent_surface_config(double minimum_layer_time, DynamicPrintConfig config = DynamicPrintConfig::full_print_config())
+{
+    config.set_deserialize_strict({
+        { "bottom_shell_layers",           0 },
+        { "brim_type",                     "no_brim" },
+        { "cooling_slowdown_logic",        "consistent_surface" },
+        { "default_acceleration",          20000 },
+        { "dont_slow_down_outer_wall",     false },
+        { "enable_arc_fitting",            "disabled" },
+        { "enable_overhang_speed",         false },
+        { "filament_max_volumetric_speed", 100 },
+        { "initial_layer_print_height",    0.2 },
+        { "inner_wall_speed",              kept_inner_speed },
+        { "layer_height",                  0.2 },
+        { "machine_max_acceleration_extruding", "20000,20000" },
+        { "machine_max_acceleration_x",    "20000,20000" },
+        { "machine_max_acceleration_y",    "20000,20000" },
+        { "outer_wall_acceleration",       20000 },
+        { "outer_wall_speed",              kept_outer_speed },
+        { "resonance_avoidance",           false },
+        { "skirt_loops",                   0 },
+        { "slow_down_for_layer_cooling",   true },
+        { "slow_down_layer_time",          minimum_layer_time },
+        { "slow_down_layers",              0 },
+        { "slow_down_min_speed",           slowest_speed },
+        { "sparse_infill_density",         "15%" },
+        { "sparse_infill_speed",           other_speed },
+        { "top_shell_layers",              0 },
+        { "wall_loops",                    3 },
+        { "wall_sequence",                 "inner wall/outer wall" },
+    });
+    return config;
+}
+
+// Speeds in mm/s and lengths in mm of a layer's extrusions, in print order. wall is 0 for the outer wall, then counts
+// inwards; -1 is infill.
+struct LayerExtrusion
+{
+    int    wall;
+    double speed;
+    double length;
+    double x;
+    int    filament;
+};
+
+// The walls of cubes, one per filament, told apart by their distance from the cube's outer wall.
+static std::vector<std::vector<LayerExtrusion>> layer_extrusions(const std::vector<TriangleMesh> &meshes, const DynamicPrintConfig &config,
+                                                                 std::vector<double> *times = nullptr, std::string *text = nullptr,
+                                                                 const std::vector<std::vector<ConfigBase::SetDeserializeItem>> *overrides = nullptr)
+{
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>(meshes), print, model, config, overrides);
+    GCodeProcessorResult result;
+    std::string out = gcode(print, &result);
+    if (text)
+        *text = std::move(out);
+    std::vector<std::vector<LayerExtrusion>> layers;
+    // By layer and filament.
+    std::map<std::pair<size_t, int>, BoundingBoxf> outlines;
+    for (const auto &move : result.moves)
+        if (move.type == EMoveType::Extrude && move.extrusion_role == erExternalPerimeter)
+            outlines[{ move.layer_id, move.extruder_id }].merge(move.position.head<2>().cast<double>());
+    if (times)
+        times->clear();
+    for (size_t i = 1; i < result.moves.size(); ++i) {
+        const auto &from = result.moves[i - 1], &to = result.moves[i];
+        if (to.layer_id >= layers.size()) {
+            layers.resize(to.layer_id + 1);
+            if (times)
+                times->resize(to.layer_id + 1, 0.);
+        }
+        if (times)
+            (*times)[to.layer_id] += to.time[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
+        if (to.type != EMoveType::Extrude)
+            continue;
+        int wall = -1;
+        if (is_perimeter(to.extrusion_role)) {
+            const BoundingBoxf &outline = outlines[{ to.layer_id, to.extruder_id }];
+            const Vec2d middle = 0.5 * (from.position + to.position).head<2>().cast<double>();
+            const double nearest = std::min((middle - outline.min).minCoeff(), (outline.max - middle).minCoeff());
+            // Walls are about 0.42 mm apart.
+            wall = to.extrusion_role == erExternalPerimeter ? 0 : int(std::lround(nearest / 0.42));
+        }
+        layers[to.layer_id].push_back({ wall, to.feedrate, (to.position - from.position).head<2>().norm(), to.position.x(), to.extruder_id });
+    }
+    return layers;
+}
+
+static std::vector<double> speeds_of(const std::vector<LayerExtrusion> &layer, int wall, int filament = 0)
+{
+    std::vector<double> speeds;
+    for (const LayerExtrusion &extrusion : layer)
+        // Not the short pieces a corner is timed in.
+        if (extrusion.wall == wall && extrusion.filament == filament && extrusion.length > 1.)
+            speeds.push_back(extrusion.speed);
+    return speeds;
+}
+
+static double first_speed(const std::vector<double> &speeds)
+{
+    REQUIRE_FALSE(speeds.empty());
+    return speeds.front();
+}
+
+static void check_all_speeds(const std::vector<double> &speeds, double expected)
+{
+    REQUIRE_FALSE(speeds.empty());
+    for (double speed : speeds)
+        CHECK_THAT(speed, Catch::Matchers::WithinAbs(expected, 0.1));
+}
+
+TEST_CASE("Consistent surface slowdown keeps the speed of the outer and first inner wall", "[Cooling]")
+{
+    constexpr double minimum_layer_time = 9.;
+    DynamicPrintConfig config = consistent_surface_config(minimum_layer_time);
+    config.set_deserialize_strict({ { "wall_generator", GENERATE("classic", "arachne") } });
+    std::vector<double> times;
+    const auto layers = layer_extrusions({ cube(20) }, config, &times);
+    config.set_deserialize_strict({ { "cooling_slowdown_logic", "uniform_cooling" } });
+    std::vector<double> uniform_times;
+    const auto uniform = layer_extrusions({ cube(20) }, config, &uniform_times);
+    REQUIRE(layers.size() > 50);
+    REQUIRE(uniform.size() == layers.size());
+
+    // The first layer has its own speeds, and the last one the end G-code.
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        CAPTURE(i);
+        check_all_speeds(speeds_of(layers[i], 0), kept_outer_speed);
+        check_all_speeds(speeds_of(layers[i], 1), kept_inner_speed);
+        // The rest shares one lower speed, above the minimum.
+        const std::vector<double> infill = speeds_of(layers[i], -1);
+        REQUIRE_FALSE(infill.empty());
+        CHECK(infill.front() > slowest_speed + 1.);
+        CHECK(infill.front() < kept_outer_speed);
+        check_all_speeds(infill, infill.front());
+        check_all_speeds(speeds_of(layers[i], 2), infill.front());
+        CHECK(times[i] > 0.99 * minimum_layer_time);
+        CHECK(times[i] < 1.03 * minimum_layer_time);
+        // Uniform cooling reaches the same time with everything at one speed.
+        for (int wall : { -1, 0, 1, 2 })
+            check_all_speeds(speeds_of(uniform[i], wall), first_speed(speeds_of(uniform[i], 0)));
+        CHECK(first_speed(speeds_of(uniform[i], 0)) < kept_outer_speed - 5.);
+        CHECK(uniform_times[i] > 0.99 * minimum_layer_time);
+    }
+}
+
+TEST_CASE("Consistent surface slowdown slows its walls once the rest is at the minimum speed", "[Cooling]")
+{
+    constexpr double minimum_layer_time = 28.;
+    // The first inner wall takes the outer wall's share when that must not slow down.
+    const bool keep_outer = GENERATE(false, true);
+    // The transitions slow down too.
+    const double transition = GENERATE(0., 10.);
+    CAPTURE(keep_outer, transition);
+    DynamicPrintConfig config = consistent_surface_config(minimum_layer_time);
+    config.set_deserialize_strict({ { "cooling_perimeter_transition_distance", transition }, { "dont_slow_down_outer_wall", keep_outer } });
+    std::vector<double> times;
+    const auto layers = layer_extrusions({ cube(20) }, config, &times);
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        CAPTURE(i);
+        const double inner = first_speed(speeds_of(layers[i], 1));
+        CHECK(inner < kept_outer_speed);
+        CHECK(inner > slowest_speed + 1.);
+        check_all_speeds(speeds_of(layers[i], 0), keep_outer ? kept_outer_speed : inner);
+        CHECK_THAT(first_speed(speeds_of(layers[i], -1)), Catch::Matchers::WithinAbs(slowest_speed, 0.1));
+        CHECK_THAT(first_speed(speeds_of(layers[i], 2)), Catch::Matchers::WithinAbs(slowest_speed, 0.1));
+        CHECK(times[i] > 0.99 * minimum_layer_time);
+        CHECK(times[i] < 1.03 * minimum_layer_time);
+    }
+}
+
+static std::map<double, double> extruded_by_height(const std::string &gcode, const DynamicPrintConfig &config)
+{
+    std::map<double, double> extruded;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(gcode, [&extruded](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.dist_XY(self) > 0.f)
+            extruded[self.z()] += line.dist_E(self);
+    });
+    return extruded;
+}
+
+TEST_CASE("Slowed extrusions return to their speed at the transition distance before kept walls", "[Cooling]")
+{
+    constexpr double minimum_layer_time = 9.;
+    constexpr double transition         = 12.;
+    const bool relative_e = GENERATE(false, true);
+    const bool arcs       = GENERATE(false, true);
+    CAPTURE(relative_e, arcs);
+    const TriangleMesh object = arcs ? make_cylinder(11., 4., 2. * PI / 180.) : cube(20);
+    DynamicPrintConfig config = consistent_surface_config(minimum_layer_time);
+    config.set_deserialize_strict({ { "enable_arc_fitting", arcs ? "enabled" : "disabled" }, { "use_relative_e_distances", relative_e } });
+    std::string text_without;
+    const auto without = layer_extrusions({ object }, config, nullptr, &text_without);
+    config.set_deserialize_strict({ { "cooling_perimeter_transition_distance", transition } });
+    std::vector<double> times;
+    std::string         text;
+    const auto layers = layer_extrusions({ object }, config, &times, &text);
+    if (arcs)
+        REQUIRE(text.find("\nG3 ") != std::string::npos);
+    REQUIRE(layers.size() == without.size());
+
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        CAPTURE(i);
+        // With arcs, layers stay shorter than their minimum time, whatever the slowdown logic.
+        if (!arcs) {
+            CHECK(times[i] > 0.99 * minimum_layer_time);
+            CHECK(times[i] < 1.03 * minimum_layer_time);
+        }
+        // The lengths at the extrusions' own speeds that lead to the first inner wall and to the end of the layer.
+        const auto length_at = [&layer = layers[i]](size_t end, double speed) {
+            double length = 0.;
+            for (size_t j = end; j-- > 0 && std::abs(layer[j].speed - speed) < 0.1;)
+                length += layer[j].length;
+            return length;
+        };
+        const size_t first_kept = std::find_if(layers[i].begin(), layers[i].end(), [](const LayerExtrusion &e) { return e.wall == 0; }) - layers[i].begin();
+        REQUIRE(first_kept < layers[i].size());
+        CHECK_THAT(length_at(layers[i].size(), other_speed), Catch::Matchers::WithinAbs(transition, 0.15));
+        if (!arcs) {
+            const size_t inner = std::find_if(layers[i].begin(), layers[i].end(), [](const LayerExtrusion &e) { return e.wall == 1; }) - layers[i].begin();
+            CHECK_THAT(length_at(inner, kept_inner_speed), Catch::Matchers::WithinAbs(transition, 0.6));
+        }
+        // Cutting a move changes neither the path nor, below, what is extruded.
+        double length = 0., length_without = 0.;
+        for (const LayerExtrusion &extrusion : layers[i]) length += extrusion.length;
+        for (const LayerExtrusion &extrusion : without[i]) length_without += extrusion.length;
+        CHECK_THAT(length, Catch::Matchers::WithinAbs(length_without, 0.05));
+    }
+    const std::map<double, double> extruded = extruded_by_height(text, config), extruded_without = extruded_by_height(text_without, config);
+    REQUIRE(extruded.size() == extruded_without.size());
+    for (const auto &[z, e] : extruded)
+        CHECK_THAT(e, Catch::Matchers::WithinAbs(extruded_without.at(z), 0.0005));
+}
+
+TEST_CASE("Filaments with different slowdown logics share a layer", "[Cooling][MultiFilament]")
+{
+    constexpr double minimum_layer_time = 18.;
+    DynamicPrintConfig config = consistent_surface_config(minimum_layer_time, multifilament_config(2));
+    const std::string time = std::to_string(int(minimum_layer_time));
+    config.set_deserialize_strict({
+        { "cooling_slowdown_logic",                "uniform_cooling,consistent_surface" },
+        { "cooling_perimeter_transition_distance", "0,0" },
+        { "dont_slow_down_outer_wall",             "0,0" },
+        { "enable_prime_tower",                    false },
+        { "filament_max_volumetric_speed",         "100,100" },
+        { "filament_self_index",                   "1,2" },
+        { "slow_down_for_layer_cooling",           "1,1" },
+        { "slow_down_layer_time",                  time + "," + time },
+        { "slow_down_min_speed",                   "10,10" },
+    });
+    std::vector<double> times;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> filaments{ { { "extruder", 1 } }, { { "extruder", 2 } } };
+    const auto layers = layer_extrusions({ cube(20), cube(20) }, config, &times, nullptr, &filaments);
+    REQUIRE(layers.size() > 50);
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        CAPTURE(i);
+        const double slowed = first_speed(speeds_of(layers[i], -1, 1));
+        CHECK(slowed > slowest_speed + 1.);
+        CHECK(slowed < kept_outer_speed - 5.);
+        for (int wall : { -1, 0, 1, 2 })
+            check_all_speeds(speeds_of(layers[i], wall, 0), slowed);
+        check_all_speeds(speeds_of(layers[i], 0, 1), kept_outer_speed);
+        check_all_speeds(speeds_of(layers[i], 1, 1), kept_inner_speed);
+        check_all_speeds(speeds_of(layers[i], 2, 1), slowed);
+        CHECK(times[i] > 0.99 * minimum_layer_time);
+    }
+}
+
+TEST_CASE("Consistent surface slowdown works with extrusion rate smoothing", "[Cooling]")
+{
+    DynamicPrintConfig config = consistent_surface_config(9.);
+    config.set_deserialize_strict({ { "max_volumetric_extrusion_rate_slope", 200 }, { "max_volumetric_extrusion_rate_slope_segment_length", 1 },
+                                    { "cooling_perimeter_transition_distance", 5 } });
+    std::string text;
+    const auto layers = layer_extrusions({ cube(20) }, config, nullptr, &text);
+    CHECK(text.find(";_") == std::string::npos);
+    REQUIRE(layers.size() > 50);
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        // Smoothing ramps the speeds between the walls, but the slowdown leaves them alone.
+        for (const auto &[wall, speed] : { std::pair{ 0, kept_outer_speed }, std::pair{ 1, kept_inner_speed } }) {
+            const std::vector<double> speeds = speeds_of(layers[i], wall);
+            REQUIRE_FALSE(speeds.empty());
+            CHECK_THAT(*std::max_element(speeds.begin(), speeds.end()), Catch::Matchers::WithinAbs(speed, 1.));
+            CHECK(*std::min_element(speeds.begin(), speeds.end()) > kept_outer_speed - 1.);
+        }
+    }
+}
+
+TEST_CASE("The wall transition distance changes nothing with uniform cooling", "[Cooling]")
+{
+    DynamicPrintConfig config = consistent_surface_config(9.);
+    config.set_deserialize_strict({ { "cooling_slowdown_logic", "uniform_cooling" } });
+    const std::string without = without_comments(slice({ cube(20) }, config));
+    config.set_deserialize_strict({ { "cooling_perimeter_transition_distance", 10 } });
+    REQUIRE_FALSE(without.empty());
+    CHECK((without_comments(slice({ cube(20) }, config)) == without));
+}
+
+// The extrusions of a G-code with relative E distances, as a firmware runs them: an arc that ends where it starts is a full circle.
+struct RunMove
+{
+    double length;
+    double e;
+    double feedrate;
+};
+
+static std::vector<RunMove> run_moves(const std::string &gcode)
+{
+    std::vector<RunMove>   moves;
+    std::map<char, double> at;
+    std::istringstream     input(gcode);
+    std::string            line;
+    while (std::getline(input, line)) {
+        std::istringstream words(line.substr(0, line.find(';')));
+        std::string        command, word;
+        words >> command;
+        if (command != "G1" && command != "G2" && command != "G3")
+            continue;
+        const Vec2d from(at['X'], at['Y']);
+        at['E'] = at['I'] = at['J'] = 0.;
+        bool extrudes = false;
+        while (words >> word) {
+            at[word.front()] = std::stod(word.substr(1));
+            extrudes |= word.front() == 'E'; // even an amount that is written as 0
+        }
+        const Vec2d to(at['X'], at['Y']), radius(-at['I'], -at['J']);
+        double length = (to - from).norm();
+        if (command != "G1") {
+            const Vec2d end   = to - (from - radius);
+            double      angle = std::atan2(end.y(), end.x()) - std::atan2(radius.y(), radius.x());
+            if (command == "G2")
+                angle = -angle;
+            if (angle <= 1e-9)
+                angle += 2. * PI;
+            length = angle * radius.norm();
+        }
+        if (extrudes)
+            moves.push_back({ length, at['E'], at['F'] });
+    }
+    return moves;
+}
+
+TEST_CASE("A transition that starts next to the end of a move does not cut it", "[Cooling]")
+{
+    constexpr double transition = 5.;
+    // The line behind the arc is this much shorter than the transition: 0.0002, 0.003, 0.009, 0.017 and 0 mm.
+    const double tail_y       = GENERATE(3.999, 3.996, 3.989, 3.979, 4.);
+    const double tail_x       = tail_y == 3.999 ? 3.001 : 3.;
+    const bool   ccw          = GENERATE(false, true);
+    const bool   short_arc    = GENERATE(false, true);
+    CAPTURE(tail_x, tail_y, ccw, short_arc);
+    const double radius = short_arc ? 0.012 : 3.;
+    std::ostringstream block;
+    block << std::fixed << std::setprecision(3) << "{if layer_num==5}\n;TEST_BLOCK\nG1 X60 Y60 F12000\nG1 F9000;_EXTRUDE_SET_SPEED\nG1 X70 Y60 E.33\n"
+          << (ccw ? "G3" : "G2") << " X" << 70. + radius << " Y" << 60. + (ccw ? -radius : radius) << " I" << radius << " J0 E.1\n"
+          << "G1 X" << 70. + radius + tail_x << " Y" << 60. + (ccw ? -radius : radius) + tail_y << " E.165\n;_EXTRUDE_END\n"
+          << "G1 F1800;_EXTRUDE_SET_SPEED;_KEEP_SPEED\nG1 X80 Y80 E.5\n;_EXTRUDE_END\n;TEST_END\n{endif}";
+    DynamicPrintConfig config = consistent_surface_config(20.);
+    config.set_deserialize_strict({ { "use_relative_e_distances", true } });
+    config.option<ConfigOptionString>("layer_change_gcode", true)->value = block.str();
+    std::vector<std::vector<RunMove>> runs;
+    for (const double distance : { 0., transition }) {
+        config.set_deserialize_strict({ { "cooling_perimeter_transition_distance", distance } });
+        const std::string gcode = slice({ cube(20) }, config);
+        const size_t      start = gcode.find("\n;TEST_BLOCK\n"), end = gcode.find("\n;TEST_END\n");
+        REQUIRE(start != std::string::npos);
+        REQUIRE(end != std::string::npos);
+        runs.push_back(run_moves(gcode.substr(start, end - start)));
+    }
+    double lengths[2] = {}, extruded[2] = {};
+    for (int i = 0; i < 2; ++i)
+        for (const RunMove &move : runs[i]) {
+            CHECK(move.length > 0.005);
+            lengths[i] += move.length;
+            extruded[i] += move.e;
+        }
+    CHECK_THAT(lengths[1], Catch::Matchers::WithinAbs(lengths[0], 0.003));
+    CHECK_THAT(extruded[1], Catch::Matchers::WithinAbs(extruded[0], 2e-5));
+    double at_own_speed = 0.;
+    for (size_t i = runs[1].size() - 1; i-- > 0 && runs[1][i].feedrate == 9000.;)
+        at_own_speed += runs[1][i].length;
+    CHECK_THAT(at_own_speed, Catch::Matchers::WithinAbs(transition, 0.0115));
+}
+
+TEST_CASE("Consistent surface slowdown without a minimum speed stops no extrusion", "[Cooling]")
+{
+    constexpr double minimum_layer_time = 15.;
+    // Two walls, which keep their speed, and one tiny extrusion that slows down first.
+    DynamicPrintConfig config = consistent_surface_config(minimum_layer_time);
+    config.set_deserialize_strict({ { "slow_down_min_speed", 0 }, { "sparse_infill_density", "0%" }, { "wall_loops", 2 },
+                                    { "use_relative_e_distances", true } });
+    config.option<ConfigOptionString>("layer_change_gcode", true)->value =
+        "G1 X60 Y60 F12000\nG1 F9000;_EXTRUDE_SET_SPEED\nG1 X60.05 Y60 E.002 ; tiny\n;_EXTRUDE_END";
+    std::vector<double> times;
+    std::string         text;
+    const auto layers = layer_extrusions({ cube(20) }, config, &times, &text);
+    CHECK_FALSE(std::regex_search(text, std::regex("\nG1 [^;\n]*F0(\\.0*)?[ ;\n]")));
+    REQUIRE(layers.size() > 50);
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        CAPTURE(i);
+        for (const LayerExtrusion &extrusion : layers[i])
+            CHECK(extrusion.speed > 0.99);
+        const double wall = first_speed(speeds_of(layers[i], 0));
+        CHECK(wall < kept_outer_speed - 5.);
+        check_all_speeds(speeds_of(layers[i], 1), wall);
+        CHECK(times[i] > 0.99 * minimum_layer_time);
+        CHECK(times[i] < 1.03 * minimum_layer_time);
+    }
 }
