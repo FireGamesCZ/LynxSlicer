@@ -6,8 +6,9 @@ or {"id": n, "ok": false, "error": "message for the user"}. handle() never raise
 import math
 import re
 import sqlite3
+from datetime import datetime
 
-from . import inventory as inv
+from . import found as fnd, inventory as inv
 
 DRIVERS = ("bambu", "prusalink")
 MAX_NUM = 1e7  # grams, degrees, price: far above anything real, far below overflow
@@ -136,19 +137,30 @@ def _row(r):
 
 # --- operations: func(conn, **cleaned_args) -> result ---
 
+def filament_label(f):
+    """Vendor, material and name; a name like "PLA Basic" already says the material."""
+    said = re.search(rf"(?<!\w){re.escape(f['material'])}(?!\w)", f["name"] or "", re.IGNORECASE)
+    material = None if said else f["material"]
+    return " ".join(x for x in (f["vendor"], material, f["name"]) if x)
+
+
 def list_filaments(conn):
-    return [_row(r) for r in inv.list_filaments(conn)]
+    return [{**_row(r), "label": filament_label(r)} for r in inv.list_filaments(conn)]
 
 
-def add_filament(conn, material, vendor=None, name=None, color_hex=None, diameter_mm=None,
-                 spool_tare_g=None, density_g_cm3=None, price_per_kg=None):
+def _filament_fields(material, vendor=None, name=None, color_hex=None, diameter_mm=None,
+                     spool_tare_g=None, density_g_cm3=None, price_per_kg=None):
     if not material:
         raise Bad("material is required, for example PLA")
     fields = dict(material=material, vendor=vendor or None, name=name or None, color_hex=color_hex,
                   spool_tare_g=spool_tare_g, density_g_cm3=density_g_cm3, price_per_kg=price_per_kg)
     if diameter_mm is not None:
         fields["diameter_mm"] = diameter_mm
-    return {"id": inv.add_filament(conn, **fields)}
+    return fields
+
+
+def add_filament(conn, **fields):
+    return {"id": inv.add_filament(conn, **_filament_fields(**fields))}
 
 
 FILAMENT_TEXT = ("material", "vendor", "name", "color_hex")
@@ -215,6 +227,8 @@ def add_printer(conn, name, driver, host=None, serial=None, model=None, password
         raise Bad("name is required")
     if driver == "bambu" and (password or api_key):
         raise Bad("only a PrusaLink printer takes a password or an API key")
+    if driver == "bambu" and inv.printer_by_serial(conn, serial):
+        raise Bad(f"another printer already has serial {serial}")
     creds = _credentials(password, api_key)
     return {"id": inv.add_printer(conn, name=name, driver=driver, host=host or None,
                                   serial=(serial or None) if driver == "bambu" else None, model=model or None,
@@ -229,7 +243,8 @@ def update_printer(conn, printer_id, name=None, serial=None, host=None, model=No
         raise Bad("name is required")
     if (driver or p["driver"]) == "bambu" and (password or api_key):
         raise Bad("only a PrusaLink printer takes a password or an API key")
-    if serial and conn.execute("SELECT 1 FROM printer WHERE serial = ? AND id != ? AND archived = 0", (serial, printer_id)).fetchone():
+    if serial and any(q["id"] != printer_id and inv.serial_key(q["serial"]) == inv.serial_key(serial)
+                      for q in inv.list_printers(conn)):
         raise Bad(f"another printer already has serial {serial}")
     # an empty text clears the field; None (not given) leaves it alone
     given = {k: v or None for k, v in dict(name=name, serial=serial, host=host, model=model).items() if v is not None}
@@ -245,30 +260,66 @@ def update_printer(conn, printer_id, name=None, serial=None, host=None, model=No
     with conn:
         conn.execute(f"UPDATE printer SET {', '.join(f'{k} = ?' for k in given)} WHERE id = ?",
                      [*given.values(), printer_id])
+        if serial == "" and p["driver"] == "bambu" and "driver" not in given:
+            fnd.ignore(conn, p["serial"])  # cleared on purpose: the found printers must not fill it in again
     return {"id": printer_id}
 
 
-def remove_printer(conn, printer_id, end_running=None):
+def _local(iso):
+    """A stored UTC time as the user's local time."""
+    return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M") if iso else "at an unknown time"
+
+
+def remove_printer(conn, printer_id, end_running=None, found=None):
     p = _live_printer(conn, printer_id)
     running = conn.execute("SELECT id, name, started_at FROM job WHERE printer_id = ? AND state = 'running'"
                            " ORDER BY id DESC", (printer_id,)).fetchall()
     if running and running[0]["id"] != end_running:
-        jobs = "; ".join(f"{j['name']}, started {(j['started_at'] or '').replace('T', ' ')[:16]}" for j in running)
+        jobs = "; ".join(f"{j['name']}, started {_local(j['started_at'])}" for j in running)
         raise Conflict(f"Recorded as still printing on {p['name']}: {jobs}. Remove anyway? These jobs are ended "
                        "as failed and you enter their filament use by hand.", running[0]["id"], "end_running",
                        "Remove anyway")
-    for j in running:  # the end was never reported (app closed, printer gone): end it as the tracker does a lost job
-        inv.finish_job(conn, j["id"], "failed")
     history = any(conn.execute(f"SELECT 1 FROM {t} WHERE printer_id = ?", (printer_id,)).fetchone()
                   for t in ("job", "calibration"))
     with conn:
+        for j in running:  # the end was never reported (app closed, printer gone): ended as the tracker does a lost job
+            inv.end_job(conn, j["id"], "failed")
+        if inv.serial_key(p["serial"]):
+            fnd.ignore(conn, p["serial"])  # it must not come back by itself
+        elif p["driver"] == "bambu" and found:
+            fnd.ignore_unnamed(conn, p["name"], found["bambu"])
         conn.execute("UPDATE spool SET printer_id = NULL, slot = NULL WHERE printer_id = ?", (printer_id,))
         if history:  # hidden, not deleted: jobs and calibrations keep referring to it
-            conn.execute("UPDATE printer SET archived = 1, serial = NULL, password = NULL, api_key = NULL WHERE id = ?",
-                         (printer_id,))  # a removed printer keeps no secret
+            # A removed printer keeps no secret. serial '': it is in ignored_printer; NULL: it was not known.
+            conn.execute("UPDATE printer SET archived = 1, serial = ?, password = NULL, api_key = NULL WHERE id = ?",
+                         ("" if inv.serial_key(p["serial"]) else None, printer_id))
         else:
             conn.execute("DELETE FROM printer WHERE id = ?", (printer_id,))
     return {"id": printer_id}
+
+
+def found_printers(conn, found=None):
+    """Printers the app knows (found.read_host's result, None outside the app). The clear cases are added here and
+    now ("added"); the rest is offered. Credentials stay on this side."""
+    found = found or fnd.NOTHING
+    return {"added": fnd.sync(conn, found["bambu"]), "offers": fnd.offers(conn, found)}
+
+
+def add_found_printer(conn, key, printer_id=None, found=None):
+    """One click on an offer; printer_id: a Bambu printer without a serial that it is."""
+    id_ = fnd.add(conn, found or fnd.NOTHING, key, printer_id)
+    if id_ is None:
+        raise Bad("this printer is no longer on the list of found printers; open the list again")
+    return {"id": id_}
+
+
+def ignore_found_printer(conn, key, found=None):
+    """Stop asking about a found Bambu printer; it stays on offer."""
+    for d in (found or fnd.NOTHING)["bambu"]:
+        if isinstance(d, dict) and key == f"bambu:{d.get('dev_id')}":
+            with conn:
+                fnd.ignore(conn, d["dev_id"])
+    return {"key": key}
 
 
 def list_jobs(conn):
@@ -278,7 +329,7 @@ def list_jobs(conn):
 
 
 def tracking_status(conn):
-    """The plug-in answers this itself when print tracking is unavailable; here it always works."""
+    """The plug-in answers this itself, with what its host can do; here everything works."""
     return {"note": None}
 
 
@@ -289,10 +340,10 @@ def list_spools(conn, include_archived=False):
         p = inv.get_printer(conn, s["printer_id"]) if s["printer_id"] is not None else None
         left = inv.remaining_g(conn, s["id"])
         out.append(dict(
-            id=s["id"], filament_id=f["id"], vendor=f["vendor"], material=f["material"], name=f["name"],
+            id=s["id"], filament_id=f["id"], vendor=f["vendor"], material=f["material"], name=f["name"], label=filament_label(f),
             color_hex=f["color_hex"], tare_g=f["spool_tare_g"], initial_g=s["initial_g"],
             remaining_g=round(left, 1), percent=round(100 * left / s["initial_g"], 1) if s["initial_g"] else 0.0,
-            printer_id=s["printer_id"], slot=s["slot"], archived=bool(s["archived"]), opened_at=s["opened_at"],
+            printer_id=s["printer_id"], slot=s["slot"], slot_label=slot_label(s["slot"]), archived=bool(s["archived"]), opened_at=s["opened_at"],
             location=f"{p['name']} / {slot_label(s['slot'])}" if p else "Not loaded"))
     return out
 
@@ -311,8 +362,7 @@ def _check_free(conn, printer_id, slot, spool_id=None, replace=None):
     held = inv._slot_spool(conn, printer_id, slot)
     if held is None or held == spool_id or held == replace:
         return
-    f = inv.get_filament(conn, inv.get_spool(conn, held)["filament_id"])
-    name = " ".join(x for x in (f["vendor"], f["material"], f["name"]) if x)
+    name = filament_label(inv.get_filament(conn, inv.get_spool(conn, held)["filament_id"]))
     raise Conflict(f"{slot_label(slot)} holds spool #{held} ({name}); replace it?", held)
 
 
@@ -324,6 +374,15 @@ def add_spool(conn, filament_id, initial_g, printer_id=None, slot=None, replace=
                                 printer_id=printer_id, slot=slot or None)}
 
 
+def add_spool_with_filament(conn, initial_g, printer_id=None, slot=None, replace=None, **filament):
+    """add_spool for a filament that is not listed yet: both are created, or on any refusal neither."""
+    fields = _filament_fields(**filament)
+    _check_location(conn, printer_id, slot)
+    _check_free(conn, printer_id, slot, replace=replace)
+    id_ = inv.add_spool(conn, new_filament=fields, initial_g=initial_g, printer_id=printer_id, slot=slot or None)
+    return {"id": id_, "filament_id": inv.get_spool(conn, id_)["filament_id"]}
+
+
 def assign_spool(conn, spool_id, printer_id=None, slot=None, replace=None):
     _live_spool(conn, spool_id)
     _check_location(conn, printer_id, slot)
@@ -332,14 +391,15 @@ def assign_spool(conn, spool_id, printer_id=None, slot=None, replace=None):
     return {"id": spool_id}
 
 
-def weigh_spool(conn, spool_id, gross_g):
-    _live_spool(conn, spool_id)
-    tare = inv.get_filament(conn, inv.get_spool(conn, spool_id)["filament_id"])["spool_tare_g"]
+def weigh_spool(conn, spool_id, gross_g, tare_g=None):
+    """tare_g: the empty spool's weight when the filament has none yet; saved with it."""
+    spool = _live_spool(conn, spool_id)
+    tare = inv.get_filament(conn, spool["filament_id"])["spool_tare_g"] if tare_g is None else tare_g
     if tare is None:
         raise Bad("this filament has no empty spool weight; add one to the filament before weighing")
     if gross_g < tare:
         raise Bad(f"gross weight {gross_g:g} g is below the empty spool weight {tare:g} g")
-    return {"usage_id": inv.weigh_spool(conn, spool_id, gross_g)}
+    return {"usage_id": inv.weigh_spool(conn, spool_id, gross_g, tare_g)}
 
 
 def log_manual_usage(conn, spool_id, grams, note=None):
@@ -349,8 +409,8 @@ def log_manual_usage(conn, spool_id, grams, note=None):
 
 def list_usage(conn, spool_id):
     _need(conn, inv.get_spool, spool_id, "spool")
-    rows = conn.execute("SELECT id, grams, source, note, created_at FROM usage WHERE spool_id = ? ORDER BY id DESC",
-                        (spool_id,))
+    rows = conn.execute("SELECT u.id, u.grams, u.source, u.note, u.created_at, j.name AS job FROM usage u"
+                        " LEFT JOIN job j ON j.id = u.job_id WHERE u.spool_id = ? ORDER BY u.id DESC", (spool_id,))
     return [_row(r) for r in rows]
 
 
@@ -368,9 +428,24 @@ def archive_spool(conn, spool_id):
     return {"id": spool_id}
 
 
+def restore_spool(conn, spool_id, printer_id=None, slot=None):
+    """Back from the archive, not loaded. With a printer and slot (undoing an archive) back into that slot, unless
+    another spool or a removed printer has made that impossible."""
+    if not _need(conn, inv.get_spool, spool_id, "spool")["archived"]:
+        raise Bad(f"spool {spool_id} is not archived")
+    if (printer_id is None) != (not slot):
+        raise Bad("give both a printer and a slot, or neither")
+    printer = inv.get_printer(conn, printer_id) if printer_id is not None else None
+    loaded = bool(printer and not printer["archived"] and inv._slot_spool(conn, printer_id, slot) is None)
+    with conn:
+        conn.execute("UPDATE spool SET archived = 0, printer_id = ?, slot = ? WHERE id = ?",
+                     (printer_id if loaded else None, slot if loaded else None, spool_id))
+    return {"id": spool_id, "loaded": loaded}
+
+
 def plan_push(result):
     """The one shape of a Python -> page message that is not a reply (it has no id)."""
-    return {"push": "plan_check", "result": result}
+    return {"push": "plan_check", "result": result}  # result None: the last slice could not be checked
 
 
 def activity_push(events):
@@ -383,21 +458,25 @@ def live_push(printer_id, live):
     return {"push": "printer_live", "printer_id": printer_id, "live": live}
 
 
+def printers_push(added):
+    """Python -> page: found.sync added or linked printers outside a request of the page."""
+    return {"push": "printers_added", "added": added}
+
+
 def check_plan(conn, printer_id, plan):
     """Per slot of a plan already keyed by printer slot name: the loaded spool and whether it is enough."""
-    _live_printer(conn, printer_id)
+    printer = _live_printer(conn, printer_id)
     short = {slot: left for slot, _, _, left in inv.check_enough(conn, printer_id, plan)}
     slots = []
     for slot, info in plan["slots"].items():
         spool_id = inv._slot_spool(conn, printer_id, slot)
         spool = None
         if spool_id is not None:
-            f = inv.get_filament(conn, inv.get_spool(conn, spool_id)["filament_id"])
-            spool = " ".join(x for x in (f["vendor"], f["material"], f["name"]) if x)
+            spool = filament_label(inv.get_filament(conn, inv.get_spool(conn, spool_id)["filament_id"]))
         slots.append(dict(slot=slot, label=slot_label(slot), spool_id=spool_id, spool=spool, needed_g=round(info["total_g"], 1),
                           remaining_g=None if spool_id is None else round(short.get(slot, inv.remaining_g(conn, spool_id)), 1),
                           enough=spool_id is not None and slot not in short))
-    return {"printer_id": printer_id, "slots": slots}
+    return {"printer_id": printer_id, "printer": printer["name"], "slots": slots}
 
 
 def slot_label(slot):
@@ -417,8 +496,7 @@ def _slot_hint(slot, tray):
     if slot.startswith("ext"):
         where = "The spool holder on the back of the printer."
     elif slot.startswith("ams"):
-        where = ("Slots are numbered 1-4 on the AMS, left to right from the front; a second AMS is B, a third C. "
-                 "The printer screen and the Device tab use the same names.")
+        where = "A is the first AMS, B the second; slots count from the left."
     else:
         where = ""
     if tray is None:
@@ -450,14 +528,13 @@ def printer_slots(conn, printer_id, device_status=None):
 
 
 # op -> (function, {arg: validator}, required args)
+FILAMENT_ARGS = dict(material=_text, vendor=_text, name=_text, color_hex=_color, diameter_mm=_pos,
+                     spool_tare_g=_nonneg, density_g_cm3=_pos, price_per_kg=_nonneg)
+SPOOL_ARGS = dict(initial_g=_pos, printer_id=_id, slot=_text, replace=_id)
 OPS = {
     "list_filaments": (list_filaments, {}, ()),
-    "add_filament": (add_filament, dict(material=_text, vendor=_text, name=_text, color_hex=_color,
-                                         diameter_mm=_pos, spool_tare_g=_nonneg, density_g_cm3=_pos,
-                                         price_per_kg=_nonneg), ("material",)),
-    "update_filament": (update_filament, dict(filament_id=_id, material=_text, vendor=_text, name=_text,
-                                               color_hex=_color, diameter_mm=_pos, spool_tare_g=_nonneg,
-                                               density_g_cm3=_pos, price_per_kg=_nonneg), ("filament_id",)),
+    "add_filament": (add_filament, FILAMENT_ARGS, ("material",)),
+    "update_filament": (update_filament, dict(filament_id=_id, **FILAMENT_ARGS), ("filament_id",)),
     "delete_filament": (delete_filament, dict(filament_id=_id), ("filament_id",)),
     "list_printers": (list_printers, {}, ()),
     "add_printer": (add_printer, dict(name=_text, driver=_driver, host=_text, serial=_text, model=_text,
@@ -465,25 +542,29 @@ OPS = {
     "update_printer": (update_printer, dict(printer_id=_id, name=_text, serial=_text, host=_text, model=_text,
                                             driver=_driver, password=_secret, api_key=_secret), ("printer_id",)),
     "remove_printer": (remove_printer, dict(printer_id=_id, end_running=_id), ("printer_id",)),
+    "found_printers": (found_printers, {}, ()),
+    "add_found_printer": (add_found_printer, dict(key=_text, printer_id=_id), ("key",)),
+    "ignore_found_printer": (ignore_found_printer, dict(key=_text), ("key",)),
     "list_jobs": (list_jobs, {}, ()),
     "printer_slots": (printer_slots, dict(printer_id=_id), ("printer_id",)),
     "tracking_status": (tracking_status, {}, ()),
     "list_spools": (list_spools, dict(include_archived=_flag), ()),
-    "add_spool": (add_spool, dict(filament_id=_id, initial_g=_pos, printer_id=_id, slot=_text, replace=_id),
-                  ("filament_id", "initial_g")),
+    "add_spool": (add_spool, dict(filament_id=_id, **SPOOL_ARGS), ("filament_id", "initial_g")),
+    "add_spool_with_filament": (add_spool_with_filament, {**FILAMENT_ARGS, **SPOOL_ARGS}, ("material", "initial_g")),
     "assign_spool": (assign_spool, dict(spool_id=_id, printer_id=_id, slot=_text, replace=_id), ("spool_id",)),
-    "weigh_spool": (weigh_spool, dict(spool_id=_id, gross_g=_pos), ("spool_id", "gross_g")),
+    "weigh_spool": (weigh_spool, dict(spool_id=_id, gross_g=_pos, tare_g=_nonneg), ("spool_id", "gross_g")),
     "log_manual_usage": (log_manual_usage, dict(spool_id=_id, grams=_pos, note=_text), ("spool_id", "grams")),
     "list_usage": (list_usage, dict(spool_id=_id), ("spool_id",)),
     "undo_usage": (undo_usage, dict(usage_id=_id), ("usage_id",)),
     "archive_spool": (archive_spool, dict(spool_id=_id), ("spool_id",)),
+    "restore_spool": (restore_spool, dict(spool_id=_id, printer_id=_id, slot=_text), ("spool_id",)),
     "check_plan": (check_plan, dict(printer_id=_id, plan=_plan), ("printer_id", "plan")),
 }
 # Edit ops: a null argument clears that field instead of meaning "not given"; an absent one is left alone.
 NULLABLE_OPS = {"update_filament"}
 
 
-def _dispatch(conn, message, device_status=None, live=None):
+def _dispatch(conn, message, device_status=None, live=None, found=None):
     if not isinstance(message, dict):
         raise Bad("request must be an object")
     op, args = message.get("op"), message.get("args", {})
@@ -508,15 +589,17 @@ def _dispatch(conn, message, device_status=None, live=None):
         clean["device_status"] = device_status
     if func is list_printers:
         clean["live"] = live
+    if func in (found_printers, add_found_printer, ignore_found_printer, remove_printer):
+        clean["found"] = found() if found else None
     return func(conn, **clean)
 
 
-def handle(conn, message, device_status=None, live=None):
+def handle(conn, message, device_status=None, live=None, found=None):
     """device_status: the host's serial -> status function, for printer_slots; live: printer id -> PrusaLink
-    state, for list_printers. Both None outside the app."""
+    state, for list_printers; found: () -> found.read_host's result. All None outside the app."""
     rid = message.get("id") if isinstance(message, dict) else None
     try:
-        return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status, live)}
+        return {"id": rid, "ok": True, "result": _dispatch(conn, message, device_status, live, found)}
     except Conflict as e:
         return {"id": rid, "ok": False, "error": str(e), "conflict": True, "held_id": e.held_id,
                 "arg": e.arg, "action": e.action}

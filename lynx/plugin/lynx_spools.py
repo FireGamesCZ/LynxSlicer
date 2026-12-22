@@ -29,10 +29,10 @@ import sys
 
 import orca
 
-from lynx_core import inventory, prusalink, spools_page, tracker, ui_api, watch
+from lynx_core import found, inventory, prusalink, spools_page, tracker, ui_api, watch
 
 log = logging.getLogger(__name__)
-PRINTER_OPS = ("add_printer", "update_printer", "remove_printer")
+PRINTER_OPS = ("add_printer", "add_found_printer", "update_printer", "remove_printer")
 NO_CALL_AFTER = "Spools: this OrcaSlicer build has no orca.host.ui.call_after; PrusaLink printers are not tracked."
 NO_TRACKING = ("Print tracking is off: this OrcaSlicer build does not provide device_status and slice_statistics. "
                "Spools are not deducted automatically; log usage by hand.")
@@ -104,6 +104,26 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
         except Exception:
             log.exception("Spools: could not handle PrusaLink event %s", event.get("type"))
 
+    @staticmethod
+    def _found():  # UI thread: the printers the app knows
+        return found.read_host(orca.host)
+
+    def _sync_found(self):  # UI thread
+        """Adds the app's Bambu printers that are new here, before the tracker looks one up. Never stops the tracking."""
+        try:
+            added = found.sync(self._db(), found.read_host(orca.host, ("bambu",))["bambu"])
+            if added:
+                self.post_message(ui_api.printers_push(added))
+        except Exception:
+            log.exception("Spools: could not take over the app's printers")
+
+    def _current_printer(self):  # UI thread
+        try:
+            return found.current_printer(self._db(), orca.host)
+        except Exception:
+            log.exception("Spools: could not tell which printer the slice is for")
+            return None
+
     def get_ui(self):
         return spools_page.PAGE
 
@@ -113,12 +133,14 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if isinstance(message, str):
                 request = json.loads(message)
-            if isinstance(request, dict) and request.get("op") == "tracking_status" and not self._can_track():
-                reply = {"id": request.get("id"), "ok": True, "result": {"note": NO_TRACKING}}
+            if isinstance(request, dict) and request.get("op") == "tracking_status":
+                reply = {"id": request.get("id"), "ok": True, "result": {
+                    "note": None if self._can_track() else NO_TRACKING,
+                    "finds_printers": callable(getattr(orca.host, "printers", None))}}
             else:
                 live = self.listeners.live if self.listeners is not None else None
                 reply = ui_api.handle(self._db(), request, orca.host.device_status if self._can_track() else None,
-                                      live)
+                                      live, self._found)
                 if reply.get("ok") and isinstance(request, dict) and request.get("op") in PRINTER_OPS:
                     # A new, changed or removed PrusaLink printer; an edited one that was refused is asked again.
                     edited = (request.get("args") or {}).get("printer_id") if request["op"] == "update_printer" else None
@@ -167,12 +189,18 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
         if event == "SlicingJobComplete":
             if _name(ctx.code) != "Ok":
                 return
+            self._sync_found()
             plate = max(getattr(ctx, "index", -1), -1)  # below 0: unknown, the host then means "all plates"
-            stats = orca.host.slice_statistics(plate)
-            result = self.tracker.sliced(json.loads(stats), plate, orca.host.device_status) if stats else None
-            if result is not None:
+            result = None
+            try:
+                stats = orca.host.slice_statistics(plate)
+                if stats:
+                    result = self.tracker.sliced(json.loads(stats), plate, orca.host.device_status,
+                                                 self._current_printer())
+            finally:  # also without a result: the page must not keep showing the slice before
                 self.post_message(ui_api.plan_push(result))
             return
+        self._sync_found()
         events = self.tracker.state_changed(ctx.name, orca.host.device_status(ctx.name), ctx.msg)
         if events:
             self.post_message(ui_api.activity_push(events))

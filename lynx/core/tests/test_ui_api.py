@@ -2,7 +2,7 @@ import json
 import unittest
 
 from lynx_core import inventory as inv
-from lynx_core.ui_api import handle
+from lynx_core.ui_api import filament_label, handle
 
 
 class Base(unittest.TestCase):
@@ -39,7 +39,7 @@ class TestRemovePrinter(Base):
         self.ok("remove_printer", printer_id=self.p)
         self.assertEqual(self.ok("list_printers"), [])
         row = inv.get_printer(self.c, self.p)
-        self.assertEqual((row["archived"], row["serial"]), (1, None))
+        self.assertEqual((row["archived"], row["serial"]), (1, ""))  # the serial is in ignored_printer
         spool, = self.ok("list_spools")
         self.assertEqual((spool["printer_id"], spool["slot"], spool["archived"], spool["location"]),
                          (None, None, False, "Not loaded"))
@@ -66,6 +66,13 @@ class TestRemovePrinter(Base):
         self.ok("remove_printer", printer_id=self.p, end_running=j)
         self.assertEqual(self.ok("list_jobs")[0]["state"], "failed")
         self.assertEqual(self.ok("list_printers"), [])
+
+    def test_a_failed_removal_leaves_the_job_running(self):
+        j = inv.start_job(self.c, self.p, "cube", {"slots": {}})
+        self.c.execute("CREATE TRIGGER no BEFORE UPDATE OF archived ON printer BEGIN SELECT RAISE(ABORT, 'no'); END")
+        self.err("remove_printer", "database error", printer_id=self.p, end_running=j)
+        self.assertEqual(self.ok("list_jobs")[0]["state"], "running")
+        self.assertEqual(self.ok("list_spools")[0]["slot"], "ext")
 
     def test_conflict_names_every_running_job_and_confirming_ends_all(self):
         a = inv.start_job(self.c, self.p, "cubeA", {"slots": {}})
@@ -197,10 +204,6 @@ class TestBadInput(Base):
         f = self.ok("add_filament", material="ABS")["id"]
         s = self.ok("add_spool", filament_id=f, initial_g=800)["id"]
         self.err("weigh_spool", "empty spool weight", spool_id=s, gross_g=900)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestCheckPlan(Base):
@@ -457,3 +460,75 @@ class TestPrusaLinkPrinter(Base):
         self.assertEqual(rows[0]["live"]["percent"], 42)
         self.assertNotIn("live", rows[1])  # Bambu: its state is the Device tab's
         self.assertNotIn("live", self.ok("list_printers")[0])
+
+
+class TestSpoolPageOps(Base):
+    def setUp(self):
+        super().setUp()
+        self.p = self.ok("add_printer", name="P1P", driver="bambu")["id"]
+
+    def count(self, table):
+        return self.c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+    def test_spool_with_filament_is_both_or_neither(self):
+        new = dict(material="PLA", vendor="Bambu", name="PLA Basic", color_hex="#ffffff", initial_g=1000)
+        a = self.ok("add_spool_with_filament", **new, printer_id=self.p, slot="ext")
+        spool, = self.ok("list_spools")
+        self.assertEqual((spool["id"], spool["filament_id"], spool["label"], spool["slot_label"]),
+                         (a["id"], a["filament_id"], "Bambu PLA Basic", "External spool"))
+        r = self.call("add_spool_with_filament", **new, printer_id=self.p, slot="ext")
+        self.assertEqual((r["conflict"], r["held_id"]), (True, a["id"]))
+        self.err("add_spool_with_filament", "material is required", material=" ", initial_g=5)
+        self.err("add_spool_with_filament", "greater than 0", material="PLA", initial_g=0)
+        self.err("add_spool_with_filament", "does not exist", material="PLA", initial_g=5, printer_id=99, slot="ext")
+        self.err("add_spool_with_filament", "both a printer and a slot", material="PLA", initial_g=5, slot="ext")
+        self.assertEqual((self.count("filament"), self.count("spool")), (1, 1))
+        self.ok("add_spool_with_filament", **new, printer_id=self.p, slot="ext", replace=a["id"])
+        self.assertEqual((self.count("filament"), self.count("spool")), (2, 2))
+
+    def test_a_failed_insert_leaves_no_filament(self):
+        with self.assertRaises(Exception):
+            inv.add_spool(self.c, new_filament={"material": "PLA"}, initial_g=None)
+        self.assertEqual(self.count("filament"), 0)
+
+    def test_weigh_saves_a_missing_tare_with_the_weighing(self):
+        s = self.ok("add_spool_with_filament", material="ABS", initial_g=1000)["id"]
+        self.err("weigh_spool", "below the empty spool weight", spool_id=s, gross_g=100, tare_g=200)
+        self.err("weigh_spool", "must not be negative", spool_id=s, gross_g=100, tare_g=-1)
+        self.assertEqual((self.ok("list_spools")[0]["tare_g"], self.count("usage")), (None, 0))
+        self.c.execute("CREATE TEMP TRIGGER fail BEFORE INSERT ON usage BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        self.err("weigh_spool", "disk full", spool_id=s, gross_g=812, tare_g=200)
+        self.assertIsNone(self.ok("list_spools")[0]["tare_g"])  # both or neither
+        self.c.execute("DROP TRIGGER fail")
+        self.ok("weigh_spool", spool_id=s, gross_g=812, tare_g=200)
+        spool, = self.ok("list_spools")
+        self.assertEqual((spool["tare_g"], spool["remaining_g"]), (200, 612))
+
+    def test_restore_spool(self):
+        s = self.ok("add_spool_with_filament", material="PLA", initial_g=1000, printer_id=self.p, slot="ext")["id"]
+        self.err("restore_spool", "not archived", spool_id=s)
+        self.ok("archive_spool", spool_id=s)
+        self.err("restore_spool", "both a printer and a slot", spool_id=s, slot="ext")
+        self.assertEqual(self.ok("restore_spool", spool_id=s), {"id": s, "loaded": False})
+        self.assertIsNone(self.ok("list_spools")[0]["slot"])
+        self.ok("archive_spool", spool_id=s)
+        self.assertTrue(self.ok("restore_spool", spool_id=s, printer_id=self.p, slot="ext")["loaded"])  # undo
+        self.ok("archive_spool", spool_id=s)
+        other = self.ok("add_spool_with_filament", material="PLA", initial_g=5, printer_id=self.p, slot="ext")["id"]
+        self.assertFalse(self.ok("restore_spool", spool_id=s, printer_id=self.p, slot="ext")["loaded"])
+        self.assertEqual({x["id"]: x["slot"] for x in self.ok("list_spools")}, {s: None, other: "ext"})
+
+    def test_label_names_the_material_once(self):
+        for material, name, label in (("PA", "Space Grey", "PA Space Grey"), ("PLA", "pla Basic", "pla Basic"),
+                                      ("ABS+", "ABS+ Red", "ABS+ Red"), ("PETG", None, "PETG")):
+            self.assertEqual(filament_label({"vendor": None, "material": material, "name": name}), label)
+
+    def test_usage_names_its_print(self):
+        s = self.ok("add_spool_with_filament", material="PLA", initial_g=1000, printer_id=self.p, slot="ext")["id"]
+        inv.finish_job(self.c, inv.start_job(self.c, self.p, "benchy", {"slots": {"ext": {"total_g": 5}}}), "finished")
+        self.ok("log_manual_usage", spool_id=s, grams=1)
+        self.assertEqual([u["job"] for u in self.ok("list_usage", spool_id=s)], [None, "benchy"])
+
+
+if __name__ == "__main__":
+    unittest.main()

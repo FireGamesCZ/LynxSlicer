@@ -7,6 +7,7 @@ import types
 import unittest
 import enum
 import json
+from unittest import mock
 
 PLUGIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "plugin", "lynx_spools.py")
 
@@ -121,7 +122,30 @@ class TestPlugin(unittest.TestCase):
         self.assertIn("Print tracking is off", self.page.posted[0]["result"]["note"])
         self.tracking_host()
         self.page.on_message({"id": 3, "op": "tracking_status"})
-        self.assertIsNone(self.page.posted[-1]["result"]["note"])
+        self.assertEqual(self.page.posted[-1]["result"], {"note": None, "finds_printers": False})
+        self.host(printers=lambda: [])
+        self.page.on_message({"id": 4, "op": "tracking_status"})
+        self.assertTrue(self.page.posted[-1]["result"]["finds_printers"])
+
+    def test_trouble_with_the_apps_printers_does_not_stop_the_tracking(self):
+        self.tracking_host()
+        found = sys.modules["lynx_core.found"]
+        with mock.patch.object(found, "sync", side_effect=RuntimeError), \
+                mock.patch.object(found, "current_printer", side_effect=RuntimeError), self.assertLogs(level="ERROR"):
+            self.assertFalse(self.run_print(Ev.PrintJobStarted)["manual"])  # tracked with its plan
+
+    def test_a_slice_that_cannot_be_checked_clears_the_last_one(self):
+        self.tracking_host()
+        self.page.on_message({"id": 1, "op": "add_printer", "args": {"name": "P2", "driver": "bambu", "serial": "SN2"}})
+        done = ctx(code=types.SimpleNamespace(name="Ok"))
+        self.page.on_lifecycle_event(Ev.SlicingJobComplete, done)
+        self.assertEqual(self.page.posted[-1], {"push": "plan_check", "result": None})
+        self.host(printers=lambda: [{"dev_id": "SN2", "name": "P2", "selected": True}])
+        self.page.on_lifecycle_event(Ev.SlicingJobComplete, done)
+        self.assertEqual(self.page.posted[-1]["result"]["printer"], "P2")
+        self.host(slice_statistics=lambda plate=-1: "not json")
+        self.page.on_lifecycle_event(Ev.SlicingJobComplete, done)
+        self.assertIsNone(self.page.posted[-1]["result"])
 
     def test_dict_request(self):
         self.page.on_message({"id": 7, "op": "add_printer", "args": {"name": "P1", "driver": "bambu"}})
@@ -156,6 +180,17 @@ class TestPlugin(unittest.TestCase):
         del live[1]  # removed before the UI thread got to it
         queued.pop()()
         self.assertIsNone(self.page.posted.pop()["live"])
+
+    def test_the_first_print_of_a_printer_the_app_knows_is_tracked(self):
+        self.tracking_host()
+        self.host(printers=lambda: [{"dev_id": "NEW", "name": "X1C", "model": "", "connection": "lan", "online": True}])
+        self.page.on_lifecycle_event(Ev.PrintStateChanged, ctx(name="NEW", msg="RUNNING"))
+        added, started = self.page.posted
+        self.assertEqual((added["push"], added["added"][0]["name"]), ("printers_added", "X1C"))
+        self.assertEqual((started["events"][0]["event"], started["events"][0]["printer"]), ("job_started", "X1C"))
+        self.host(printers=lambda: 1 / 0)
+        self.page.on_lifecycle_event(Ev.PrintStateChanged, ctx(name="NEW", msg="FINISH"))
+        self.assertEqual(self.page.posted[-1]["events"][0]["event"], "job_finished")
 
     def test_error_keeps_id_when_storage_fails(self):
         sys.modules["orca"].host.plugin.storage = lambda: (_ for _ in ()).throw(RuntimeError("no storage"))

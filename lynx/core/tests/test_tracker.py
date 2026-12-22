@@ -227,6 +227,8 @@ class TestTracker(unittest.TestCase):
         self.assertEqual(r["slots"][0]["slot"], "ext")
         inv.add_printer(self.conn, name="P2", driver="bambu")
         self.assertIsNone(self.t.sliced(STATS))
+        r = self.t.sliced(STATS, printer_id=self.pid)
+        self.assertEqual((r["printer_id"], r["printer"]), (self.pid, "P1"))
         with self.assertRaises(ValueError):
             self.t.sliced({"summary": {"filaments": [{"id": 0, "weight": 1}, {"id": 1, "weight": 1}]},
                            "layers": [{"weight": 2}]})
@@ -241,6 +243,26 @@ class TestTracker(unittest.TestCase):
         # connected=False (the host knows the machine but gets no pushes) counts as no status
         gone = self.t.sliced(STATS, device_status=lambda sn: {**status(trays=[{"slot": "ext", "exists": True}]), "connected": False})
         self.assertEqual([s["slot"] for s in gone["slots"]], ["0"])
+
+    def test_a_prusalink_slice_is_checked_against_its_one_holder(self):
+        mk4 = inv.add_printer(self.conn, name="MK4", driver="prusalink", host="10.0.0.5")
+        r = self.t.sliced(STATS, device_status=lambda sn: self.fail("not a Bambu printer"), printer_id=mk4)
+        self.assertEqual((r["printer"], [s["slot"] for s in r["slots"]]), ("MK4", ["ext"]))
+
+    def test_the_checked_printer_is_not_the_charged_one(self):
+        other = inv.add_printer(self.conn, name="P2", driver="bambu", serial="SN2")
+        self.t.sliced(STATS, 0, printer_id=other)
+        self.t.job_sent("SN1", "cube", 0)
+        self.st("RUNNING")
+        ev, = self.st("FINISH", layer=5)
+        self.assertEqual([d["spool_id"] for d in ev["deducted"]], [self.spool])
+
+    def test_serial_case_and_slot_names(self):
+        self.conn.execute("UPDATE printer SET serial = ' sn1'")
+        self.t.sliced(STATS_2F, 0)
+        self.t.job_sent("SN1", "cube", 0, {"1": "ext", "2": "ams0-1"})
+        ev, = self.st("RUNNING")
+        self.assertEqual((ev["event"], ev["slot_names"]), ("job_started", ["A2 (AMS-1, slot 2)"]))
 
     def test_unknown_device_is_reported_once(self):
         self.assertEqual(self.st("IDLE", dev="WRONG"), [])

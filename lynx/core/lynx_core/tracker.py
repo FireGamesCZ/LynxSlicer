@@ -57,6 +57,15 @@ def _same_upload(uploaded, job_name):
     return bool(a) and a == b
 
 
+def _slot_list(slots):
+    """Slots by name; a filament without a slot is keyed by its number."""
+    return [f"filament {s} (no slot chosen)" if s.isdigit() else ui_api.slot_label(s) for s in slots]
+
+
+def _slot_names(slots):
+    return ", ".join(_slot_list(slots))
+
+
 def _slot_plan(plan, trays, mapping=None):
     if mapping:  # filament id -> slot name, from the print dialog
         names = [mapping.get(k) for k in plan["slots"]]
@@ -83,8 +92,9 @@ class Tracker:
         with self._lock:
             self.plans.clear()  # a new or closed project: no plan of the old one may be sent
 
-    def sliced(self, stats, plate_index=-1, device_status=None):
-        """device_status: serial -> the host's device_status dict, or None when the printer is not connected."""
+    def sliced(self, stats, plate_index=-1, device_status=None, printer_id=None):
+        """The check whether the loaded filament is enough, or None. printer_id: the printer it is probably for
+        (found.current_printer), needed when there are several. device_status: serial -> the host's device_status dict, or None when the printer is not connected."""
         with self._lock:
             self.plans.pop(plate_index, None)  # a failed parse must not leave the previous plan behind
             self._last_plate = plate_index
@@ -92,14 +102,18 @@ class Tracker:
         with self._lock:
             self.plans[plate_index] = plan
         printers = inv.list_printers(self.conn)
-        if len(printers) != 1:
+        printer = printers[0] if len(printers) == 1 else next((p for p in printers if p["id"] == printer_id), None)
+        if printer is None:
             return None  # which printer it is for is not known before sending
-        status = device_status(printers[0]["serial"]) if device_status and printers[0]["serial"] else None
+        status = device_status(printer["serial"]) if device_status and printer["serial"] else None
         status = status if status and status.get("connected", True) else None  # offline: trays are only the external one
         # Not connected: whether an AMS holds the filament is unknown, so no slot is assumed. With an AMS the
         # slot is picked in the print dialog; until then the filament keeps its id and the page says so.
+        # A PrusaLink printer has the one spool holder, connected or not.
+        if printer["driver"] == "prusalink":
+            status = {"trays": []}
         checked = _slot_plan(plan, status.get("trays") or []) if status else plan
-        return ui_api.check_plan(self.conn, printers[0]["id"], checked)
+        return ui_api.check_plan(self.conn, printer["id"], checked)
 
     def job_sent(self, dev_id, name, plate_index=-1, mapping=None):
         with self._lock:
@@ -133,15 +147,15 @@ class Tracker:
         return None
 
     def state_changed(self, dev_id, status, state):
-        printer = next((p for p in inv.list_printers(self.conn) if p["serial"] == dev_id), None)
+        printer = inv.printer_by_serial(self.conn, dev_id)
         if printer is None:
             if dev_id in self._unknown or state not in ACTIVE:
                 return []
             self._unknown.add(dev_id)  # once per session: a wrong serial must not stay silent
             return [{"event": "unknown_printer", "printer": dev_id, "printer_id": None, "job": "A print",
                      "deducted": [], "unassigned": [], "manual": False,
-                     "note": f"No printer here has the serial {dev_id}, so this print is not tracked. "
-                             "Set its serial under Printers, Edit."}]
+                     "note": f"This printer is not on the Printers list, so its print is not tracked. "
+                             "Add or link it under Printers, Add printer."}]
         status = status or {}
         cur = status.get("job_id") or None
         cur = None if cur == "0" else cur
@@ -185,9 +199,9 @@ class Tracker:
         note = ("Tracking this print." if pend else
                 "No slice result for this print, so its usage is unknown: enter it manually when it ends.")
         if unassigned:
-            note += " No spool is assigned to: " + ", ".join(unassigned) + "."
+            note += " No spool is loaded in: " + _slot_names(unassigned) + "."
         return {"event": "job_started", "printer": printer["name"], "printer_id": printer["id"], "job": name,
-                "deducted": [], "unassigned": unassigned, "manual": not pend, "note": note}
+                "deducted": [], "unassigned": unassigned, "slot_names": _slot_list(unassigned), "manual": not pend, "note": note}
 
     def _end(self, printer, row, state, last, lost):
         unassigned = inv.finish_job(self.conn, row["id"], state, last)
@@ -206,10 +220,10 @@ class Tracker:
         elif state != "finished" and not manual:
             note = f"Estimated from layer {last}, about one layer either way."
         if unassigned:
-            note = (note + " " if note else "") + "No spool was assigned to: " + ", ".join(unassigned) + "."
+            note = (note + " " if note else "") + "No spool was loaded in: " + _slot_names(unassigned) + "."
         return {"event": "job_lost" if lost else KINDS[state], "printer": printer["name"],
                 "printer_id": printer["id"], "job": row["name"], "deducted": deducted, "unassigned": unassigned,
-                "manual": manual, "note": note}
+                "slot_names": _slot_list(unassigned), "manual": manual, "note": note}
 
     def prusalink_event(self, printer_id, ev):
         """One prusalink.listen event of printer printer_id (UI thread) -> activity events. job_lost may carry
@@ -277,7 +291,7 @@ class Tracker:
         if lost and not ask:
             note = "The end of this print was not reported. " + note
         if unassigned:
-            note = (note + " " if note else "") + "No spool was assigned to: " + ", ".join(unassigned) + "."
+            note = (note + " " if note else "") + "No spool was loaded in: " + _slot_names(unassigned) + "."
         return {"event": "job_lost" if lost else KINDS[state], "printer": printer["name"],
                 "printer_id": printer["id"], "job": row["name"], "deducted": deducted, "unassigned": unassigned,
-                "manual": manual, "note": note}
+                "slot_names": _slot_list(unassigned), "manual": manual, "note": note}

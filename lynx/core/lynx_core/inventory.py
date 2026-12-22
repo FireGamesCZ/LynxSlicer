@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS filament(
 CREATE TABLE IF NOT EXISTS printer(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, driver TEXT NOT NULL CHECK(driver IN ('bambu','prusalink')),
   host TEXT, serial TEXT, model TEXT, archived INTEGER NOT NULL DEFAULT 0, password TEXT, api_key TEXT);
+CREATE TABLE IF NOT EXISTS ignored_printer(serial TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS held_printer(serial TEXT PRIMARY KEY);
+CREATE TEMP TABLE IF NOT EXISTS name_match(printer_id INTEGER, serial TEXT, since REAL, PRIMARY KEY(printer_id, serial));
 CREATE TABLE IF NOT EXISTS calibration(
   id INTEGER PRIMARY KEY, filament_id INTEGER NOT NULL REFERENCES filament(id),
   printer_id INTEGER NOT NULL REFERENCES printer(id), nozzle_mm REAL NOT NULL, key TEXT NOT NULL,
@@ -91,13 +94,26 @@ def get_printer(conn, id_):
     return _get(conn, "printer", id_)
 
 
+def serial_key(serial):
+    """Serials are compared by this: typed ones differ in case and spaces."""
+    return (serial or "").strip().upper()
+
+
+def printer_by_serial(conn, serial):
+    key = serial_key(serial)
+    return next((p for p in list_printers(conn) if key and serial_key(p["serial"]) == key), None)
+
+
 def list_printers(conn):
     return conn.execute("SELECT * FROM printer WHERE archived = 0 ORDER BY id").fetchall()
 
 
-def add_spool(conn, **fields):
+def add_spool(conn, new_filament=None, **fields):
+    """new_filament: the fields of a filament to create with the spool, both or neither."""
     fields.setdefault("opened_at", _now())
     with conn:
+        if new_filament is not None:
+            fields["filament_id"] = _insert(conn, "filament", new_filament)
         if fields.get("slot") is not None:
             _evict(conn, fields.get("printer_id"), fields["slot"], None)
         return _insert(conn, "spool", fields)
@@ -159,13 +175,19 @@ def undo_usage(conn, usage_id):
     conn.commit()
 
 
-def weigh_spool(conn, spool_id, gross_g):
-    tare = conn.execute("SELECT f.spool_tare_g FROM spool s JOIN filament f ON f.id = s.filament_id WHERE s.id = ?",
-                        (spool_id,)).fetchone()["spool_tare_g"]
+def weigh_spool(conn, spool_id, gross_g, tare_g=None):
+    """tare_g: the empty spool's weight, saved with the filament in the same transaction."""
+    row = conn.execute("SELECT f.id, f.spool_tare_g FROM spool s JOIN filament f ON f.id = s.filament_id WHERE s.id = ?",
+                       (spool_id,)).fetchone()
+    tare = row["spool_tare_g"] if tare_g is None else tare_g
     if tare is None:
         raise ValueError("filament has no spool_tare_g; cannot weigh")
     delta = remaining_g(conn, spool_id) - (gross_g - tare)
-    return log_usage(conn, spool_id, delta, "weighed", note=f"gross {gross_g} g")
+    with conn:
+        if tare_g is not None:
+            conn.execute("UPDATE filament SET spool_tare_g = ? WHERE id = ?", (tare_g, row["id"]))
+        return _insert(conn, "usage", dict(spool_id=spool_id, job_id=None, grams=delta, source="weighed",
+                                           note=f"gross {gross_g} g", created_at=_now()))
 
 
 def start_job(conn, printer_id, name, plan):
@@ -224,37 +246,43 @@ def _slot_spool(conn, printer_id, slot):
 
 
 def finish_job(conn, job_id, state, last_layer=None, last_percent=None):
+    """end_job in a transaction of its own: claim and usage rows commit together."""
+    with conn:
+        return end_job(conn, job_id, state, last_layer, last_percent)
+
+
+def end_job(conn, job_id, state, last_layer=None, last_percent=None):
     """Log usage for a job. Returns the slots that had no assigned spool (the UI should ask). A job that did not
-    finish is estimated from last_layer (Bambu) or else from last_percent (PrusaLink); with neither nothing is logged."""
+    finish is estimated from last_layer (Bambu) or else from last_percent (PrusaLink); with neither nothing is logged.
+    Does not commit."""
     if state not in ("finished", "failed", "cancelled"):
         raise ValueError(f"invalid end state {state!r}")
-    with conn:  # all-or-nothing: claim + usage rows commit together
-        claimed = conn.execute("UPDATE job SET state = ?, ended_at = ? WHERE id = ? AND state = 'running'",
-                               (state, _now(), job_id))
-        if claimed.rowcount == 0:
-            return []  # already ended: never log twice
-        plan = json.loads(conn.execute("SELECT plan_json FROM job WHERE id = ?", (job_id,)).fetchone()[0]
-                          or '{"slots": {}}')
-        unassigned = []
-        # At 0 % nothing was extruded yet (heating, as a Bambu cancel during PREPARE): nothing is charged.
-        by_percent = (estimate_percent_g(plan["slots"], percent_band_middle(last_percent), plan.get("layer_time_s"))
-                      if state != "finished" and last_layer is None and last_percent is not None and last_percent > 0
-                      else None)
-        for slot, info in plan["slots"].items():
-            spool_id = info.get("spool_id")
-            if spool_id is None:
-                unassigned.append(slot)
-                continue
-            if state == "finished":
-                grams, source = info["total_g"], "slicer"
-            elif last_layer is not None:
-                grams, source = estimate_partial_g(info["by_layer_g"], last_layer), "estimate"
-            elif by_percent is not None:
-                grams, source = by_percent[slot], "estimate"
-            else:
-                continue
-            _insert(conn, "usage", dict(spool_id=spool_id, job_id=job_id, grams=grams, source=source,
-                                        note=None, created_at=_now()))
+    claimed = conn.execute("UPDATE job SET state = ?, ended_at = ? WHERE id = ? AND state = 'running'",
+                           (state, _now(), job_id))
+    if claimed.rowcount == 0:
+        return []  # already ended: never log twice
+    plan = json.loads(conn.execute("SELECT plan_json FROM job WHERE id = ?", (job_id,)).fetchone()[0]
+                      or '{"slots": {}}')
+    unassigned = []
+    # At 0 % nothing was extruded yet (heating, as a Bambu cancel during PREPARE): nothing is charged.
+    by_percent = (estimate_percent_g(plan["slots"], percent_band_middle(last_percent), plan.get("layer_time_s"))
+                  if state != "finished" and last_layer is None and last_percent is not None and last_percent > 0
+                  else None)
+    for slot, info in plan["slots"].items():
+        spool_id = info.get("spool_id")
+        if spool_id is None:
+            unassigned.append(slot)
+            continue
+        if state == "finished":
+            grams, source = info["total_g"], "slicer"
+        elif last_layer is not None:
+            grams, source = estimate_partial_g(info["by_layer_g"], last_layer), "estimate"
+        elif by_percent is not None:
+            grams, source = by_percent[slot], "estimate"
+        else:
+            continue
+        _insert(conn, "usage", dict(spool_id=spool_id, job_id=job_id, grams=grams, source=source,
+                                    note=None, created_at=_now()))
     return unassigned
 
 

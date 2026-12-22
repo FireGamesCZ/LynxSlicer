@@ -15,8 +15,9 @@ Last updated: 2026-12-22.
 | `lynx/core` inventory, preset export | done, reviewed | unit tests; exported preset sliced with the real CLI |
 | Bambu LAN listener (`bambu.py`) | done, reviewed | unit tests on synthetic fixtures only |
 | Spools plug-in: inventory tab | works in the app | by hand (user): tab shows, a filament was added |
-| Spools: no silent eviction (server asks, Replace names the spool), remove a printer (hidden, history kept) | done, reviewed in 8 rounds | unit tests; page JS only `node --check`ed, **not clicked through** |
-| Spools page: edit and delete filaments, edit and remove printers (one Printers list; no history = deleted, history = hidden) | done | unit tests; their half driven in headless Chromium 2026-12-14; merged page only `node --check`ed; not yet seen in the app |
+| Spools: no silent eviction (server asks, Replace names the spool), remove a printer (hidden, history kept) | done, reviewed in 8 rounds | unit tests; Replace and Remove anyway clicked through in headless Chromium 2026-12-22 |
+| Spools page, redesigned: tabs Spools, Filaments, Printers, Activity; spools as cards grouped by printer, with search and sorting; one Add spool form that can create the filament with the spool; weighing asks for a missing empty spool weight; archive with Undo and Restore; status messages; prints that need input shown as a badge and a notice | done, not reviewed | unit tests; main flows driven by mouse and keyboard in headless Chromium 2026-12-22 (dark and light, 600 to 1600 px, text contrast measured); not yet seen in the app (WebKitGTK) |
+| Printers from the app (`found.py`): the app's Bambu printers (`orca.host.printers()`, C++, ours) are added by themselves; PrusaLink hosts of the printer presets are offered under Add printer | done, not reviewed | unit tests with a stub host; the page driven in headless Chromium with fake printers; not yet run against the real host |
 | Per-layer statistics split by filament (C++) | done | Catch2 tests, CLI check |
 | Slice plan + "enough filament?" check | done, reviewed | unit tests; not yet seen in the app |
 | Print tracking through the host (deduct on finish, estimate on fail) | works | real P1S prints: deducted on finish (2026-12-03); a print cancelled at about layer 65 of 350 (2026-12-04) was charged an estimate of 42 g of 180 g |
@@ -170,6 +171,24 @@ Last updated: 2026-12-22.
   mapping, so the tracker attaches no plan and asks for manual entry. On firmware
   without AMS-mapping support the dialog may leave a stale tray in `ams_mapping2`
   (`SelectMachine.cpp` ~1342); unconfirmed, not handled.
+- Found printers (`found.py`), on the UI thread: `sync` runs when the page reads its data and before the tracker looks at a
+  slice or a print state, so the first print of a new printer is tracked. Serials are compared trimmed and without case
+  (`inventory.serial_key`); a stored one is rewritten only to the app's spelling, which `device_status` needs. An unknown
+  device is added by itself unless it could be a printer that is already here: some Bambu printer has no serial, or one
+  of the same name has another serial or was removed. Then the page asks (Link to / Add as new / Ignore). The one device
+  with the name of the one printer without a serial is linked by itself, but only if two reads at least 10 s apart agree,
+  since the device list fills in steps. A removed printer's serial, or one the user cleared, goes into the table
+  `ignored_printer`: offered, never added by itself. `held_printer`: may be a printer removed without a serial, still asked about. PrusaLink presets are only offered; on a click Python copies the
+  credential from the preset into the database, and it never reaches the page. A preset whose user is not `maker` gives
+  no password.
+- The "enough filament?" check with several printers is for the one at the edited printer preset's address, else the Bambu
+  printer selected in the device list (`found.current_printer`); unclear means no check, and the page's box is cleared.
+  What a print is charged to never depends on that choice.
+- The page's edit forms send only what the user changed; untouched fields follow the stored data while a form is open.
+- The page's `render()` may run at any time (a push, a search): a card's face is repainted only when its data changed, and
+  an open panel is one DOM node that stays until it is closed, so drafts, focus and an open question need no restoring.
+  The host styles bare elements after the page's own sheet, hence the `body` prefix in its rules; `dev_server.py?theme=`
+  emulates that.
 - Spools never evicts a spool from a slot without asking: `add_spool`/`assign_spool` raise a
   `Conflict` (reply `conflict: true`, `held_id`); the page resends with `replace = held_id` and the server evicts
   only that spool. Removing a printer with a job stuck as running works the same way (`end_running`).
