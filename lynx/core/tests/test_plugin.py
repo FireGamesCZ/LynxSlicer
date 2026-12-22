@@ -144,6 +144,19 @@ class TestPlugin(unittest.TestCase):
             if isinstance(msg, dict):
                 self.assertEqual(reply["id"], msg.get("id"))
 
+    def test_a_live_change_is_pushed_from_the_ui_thread_with_the_current_state(self):
+        queued, live = [], {1: {"online": True, "state": "IDLE", "percent": None, "error": None}}
+        self.host(ui=types.SimpleNamespace(call_after=queued.append))
+        self.page.listeners = types.SimpleNamespace(live=live.get)
+        self.page._live_changed(1)
+        self.assertEqual(self.page.posted, [])  # nothing from the listener's thread
+        queued.pop()()
+        self.assertEqual(self.page.posted.pop(), {"push": "printer_live", "printer_id": 1, "live": live[1]})
+        self.page._live_changed(1)
+        del live[1]  # removed before the UI thread got to it
+        queued.pop()()
+        self.assertIsNone(self.page.posted.pop()["live"])
+
     def test_error_keeps_id_when_storage_fails(self):
         sys.modules["orca"].host.plugin.storage = lambda: (_ for _ in ()).throw(RuntimeError("no storage"))
         self.page.on_message({"id": 11, "op": "list_spools"})

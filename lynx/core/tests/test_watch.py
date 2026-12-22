@@ -72,6 +72,26 @@ class TestListeners(unittest.TestCase):
         self.assertEqual(len(self.got), 2)
         self.assertIsNone(self.ls.live(1))
 
+    def test_changed_is_told_only_of_what_the_page_would_show(self):
+        told = []
+        self.ls._changed = told.append
+        self.ls.sync([printer(1)])
+        self.wait(1)
+        c = self.fake.calls[0]
+
+        def poll(percent, remaining):
+            c["on_state"]({"online": True, "open": True, "state": "PRINTING",
+                           "job": {"job_id": 5, "percent": percent, "time_remaining": remaining}})
+        poll(41, 600)
+        poll(41.7, 595)
+        self.assertEqual((told, self.ls.live(1)["percent"]), ([1], 41))
+        poll(42, 590)
+        self.assertEqual(told, [1, 1])
+        self.ls.sync([printer(1, password="new")])
+        self.wait(1)
+        poll(50, 500)  # the old listener's last poll
+        self.assertEqual((told, self.ls.live(1)), ([1, 1], None))
+
     def test_auth_error_is_shown_not_retried(self):
         self.fake.fail = prusalink.AuthError("PrusaLink refused the credentials (401)")
         self.ls.sync([printer(1)])
@@ -154,6 +174,13 @@ class TestAllow(unittest.TestCase):
         self.assertEqual(self.asked, ["10.0.0.5", "10.0.0.6"])
         self.ls.sync([])
         self.assertIsNone(self.ls.live(1))
+
+    def test_a_refusal_is_told(self):
+        told, self.answer = [], "no"
+        self.ls._changed = told.append
+        self.ls.sync([printer(1)])
+        self.ls.sync([printer(1)])
+        self.assertEqual(told, [1])
 
     def test_retry_asks_an_unchanged_refused_printer_again(self):
         self.answer = "no"

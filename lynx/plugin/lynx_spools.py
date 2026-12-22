@@ -70,7 +70,7 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
         if call_after is None:
             log.info(NO_CALL_AFTER)
             return
-        self.listeners = watch.Listeners(self._deliver, allow=_allow_network)
+        self.listeners = watch.Listeners(self._deliver, allow=_allow_network, changed=self._live_changed)
         call_after(self._sync_printers)
 
     def on_unload(self):
@@ -86,6 +86,13 @@ class SpoolsPage(orca.pages.PagesPluginCapabilityBase):
 
     def _deliver(self, printer_id, event):  # a listener's thread
         _call_after()(lambda: self._prusalink_event(printer_id, event))
+
+    def _live_changed(self, printer_id):  # a listener's thread, or the UI thread (a refusal)
+        _call_after()(lambda: self._push_live(printer_id))
+
+    def _push_live(self, printer_id):  # UI thread
+        # Read now, not when the change happened: a printer edited or removed meanwhile gets no old state back.
+        self.post_message(ui_api.live_push(printer_id, self.listeners.live(printer_id)))
 
     def _prusalink_event(self, printer_id, event):  # UI thread
         try:

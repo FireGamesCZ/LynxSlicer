@@ -104,7 +104,7 @@ namespace Slic3r
         int index = -1;
 
         // PrintJobStarted only: JSON object {"<filament id, 1-based, as in the statistics JSON>": "<slot>"} for the
-        // filaments the user mapped to printer slots ("ext", "ext2", "ams<ams id>-<tray id>", the names
+        // filaments the user mapped to printer slots ("ext", "ext2" to "ext9", "ams<ams id>-<tray id>", the names
         // device_status reports). Empty when the print has no mapping (no AMS, or not a Bambu job).
         std::string slot_mapping;
 

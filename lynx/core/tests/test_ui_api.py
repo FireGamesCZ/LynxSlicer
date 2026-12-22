@@ -252,6 +252,7 @@ class TestPrinterSlots(Base):
     def test_labels(self):
         from lynx_core.ui_api import slot_label
         self.assertEqual(slot_label("ext"), "External spool")
+        self.assertEqual(slot_label("ext3"), "External spool 3")
         self.assertEqual(slot_label("ams0-1"), "A2 (AMS-1, slot 2)")
         self.assertEqual(slot_label("ams1-3"), "B4 (AMS-2, slot 4)")
         self.assertEqual(slot_label("ams128-0"), "A (AMS HT-1)")

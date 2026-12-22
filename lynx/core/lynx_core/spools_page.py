@@ -103,9 +103,18 @@ PAGE = r"""<!doctype html>
     box.textContent = "Last slice: " + lines.join(" ");
     box.className = bad ? "bad" : ""; box.hidden = false;
   }
+  // ui_api.live_push: only that row's text changes, so an open editor, focus and a pending question stay as they are.
+  function showLive(m) {
+    var p = S.printers.filter(function (x) { return x.id === m.printer_id; })[0];
+    if (!p || p.driver !== "prusalink") return;
+    p.live = m.live;  // a later render() shows it too
+    var sub = document.querySelector('#printer-list [data-printer="' + p.id + '"]');
+    if (sub) sub.textContent = printerSub(p);
+  }
   orca.onMessage(function (m) {
     if (m && m.push === "plan_check") return showPlanCheck(m.result);
     if (m && m.push === "activity") return addEvents(m.events || []);
+    if (m && m.push === "printer_live") return showLive(m);
     var p = m && pending[m.id];
     if (!p) return;
     delete pending[m.id];
@@ -548,7 +557,7 @@ PAGE = r"""<!doctype html>
       var e = S.edit && S.edit.kind === "printer" && S.edit.id === p.id ? S.edit.mode : null;
       pl.appendChild(el("li", { className: "item" },
         el("div", { className: "head" }, el("div", { className: "grow" }, p.name,
-          el("div", { className: "sub" }, printerSub(p))),
+          el("div", { className: "sub", "data-printer": p.id }, printerSub(p))),
           el("div", { className: "actions" }, editBtn("printer", p.id, "edit", "Edit"), editBtn("printer", p.id, "delete", "Delete"))),
         e === "edit" ? el("div", { className: "panel" }, printerEditor(p)) : null,
         e === "delete" ? el("div", { className: "panel" }, confirmDelete("printer", p.id, p.name,

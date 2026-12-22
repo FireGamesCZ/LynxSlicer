@@ -345,6 +345,8 @@ TEST_CASE("Slot names and the job's filament-to-slot mapping", "[DevMapping]")
 {
     CHECK(DevMappingUtil::slot_name("255", "0") == "ext");
     CHECK(DevMappingUtil::slot_name("254", "0") == "ext2");
+    CHECK(DevMappingUtil::slot_name("253", "0") == "ext3"); // the H3C's extra external slots
+    CHECK(DevMappingUtil::slot_name("247", "0") == "ext9");
     CHECK(DevMappingUtil::slot_name("0", "3") == "ams0-3");
     CHECK(DevMappingUtil::slot_name("128", "0") == "ams128-0"); // AMS HT
 

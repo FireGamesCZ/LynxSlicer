@@ -285,7 +285,7 @@ void host_bindings::register_app(py::module_& host)
              "RUNNING, PAUSE, FINISH, FAILED), percent, layer and total_layers (None when unknown: layer 0, no layer "
              "support, or the printer was only parsed for key fields), job_name, job_id, gcode_file, print_error and "
              "trays, a list of {slot, type, color ('#RRGGBB' or ''), setting_id, remain (-1 for an empty slot or no reported value), exists}. Slots "
-             "are 'ext', 'ext2' and 'ams<ams id>-<tray id>'. Call it from the UI thread.");
+             "are 'ext', 'ext2' (to 'ext9' on the H3C) and 'ams<ams id>-<tray id>'. Call it from the UI thread.");
     host.def("slice_statistics", &slice_statistics, py::arg("plate_index") = -1,
              "The statistics JSON of the sliced G-code of a plate (-1 for the current plate), or None when the plate has no "
              "valid slice result. Call it from the UI thread.");

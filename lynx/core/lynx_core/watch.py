@@ -5,7 +5,8 @@ and credentials and its own stop event. allow(host), if given, is asked on the U
 (the plug-in asks the host's permission prompt there); it returns None or why the printer may not be polled. A refused
 printer is not asked again until it is edited (sync(retry=...)) or the plug-in restarts. stop() may be called from any
 thread; after it the object starts nothing. deliver(printer_id, event) is called on the listener's thread: the caller
-must hand the event to the UI thread before it touches the tracker. A printer whose address or credentials change
+must hand the event to the UI thread before it touches the tracker. changed(printer_id), if given, is called
+(on any thread) after live(printer_id) got a new value from a listener or a refusal. A printer whose address or credentials change
 gets a new listener (and a new driver state); a removed one, or one that becomes a Bambu printer, is stopped.
 """
 import logging
@@ -24,8 +25,9 @@ def _config(p):
 
 
 class Listeners:
-    def __init__(self, deliver, interval=5.0, listen=prusalink.listen, allow=None):
+    def __init__(self, deliver, interval=5.0, listen=prusalink.listen, allow=None, changed=None):
         self.deliver, self.interval, self._listen, self._allow = deliver, interval, listen, allow
+        self._changed = changed
         self._lock = threading.Lock()  # guards everything below: stop() may run on another thread than sync()
         self._running = {}  # printer id -> (config, stop event)
         self._refused = {}  # printer id -> (config, reason): not started
@@ -98,7 +100,8 @@ class Listeners:
                 self._running[pid] = (cfg, stop, thread)
             else:
                 self._refused[pid] = (cfg, reason)
-                self._live[pid] = {"online": False, "state": None, "percent": None, "error": reason}
+        if reason is not None:
+            self._set_live(pid, stop, {"online": False, "state": None, "percent": None, "error": reason})
         return True
 
     def stop(self):
@@ -117,8 +120,11 @@ class Listeners:
 
     def _set_live(self, pid, stop, value):
         with self._lock:
-            if not stop.is_set() and not self._closed:
-                self._live[pid] = value
+            if stop.is_set() or self._closed or self._live.get(pid) == value:
+                return
+            self._live[pid] = value
+        if self._changed:
+            self._changed(pid)  # not under the lock: it calls into the host
 
     def _run(self, pid, cfg, stop):
         host, creds = cfg[0], dict(cfg[1])
@@ -127,8 +133,10 @@ class Listeners:
         def on_state(state):
             job = (state.get("job") or {}) if state.get("open") else {}
             remaining[0], remaining[1] = remaining[1], job.get("time_remaining")
+            percent = job.get("percent")
+            # Whole percent (rounded down), no remaining time: the page is told of a print at most about 100 times.
             self._set_live(pid, stop, {"online": state.get("online", False), "state": state.get("state"),
-                                       "percent": job.get("percent"), "error": None})
+                                       "percent": None if percent is None else int(percent), "error": None})
 
         def on_event(ev):
             if stop.is_set():

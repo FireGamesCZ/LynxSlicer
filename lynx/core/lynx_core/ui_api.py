@@ -378,6 +378,11 @@ def activity_push(events):
     return {"push": "activity", "events": events}
 
 
+def live_push(printer_id, live):
+    """Python -> page: a PrusaLink printer's state changed; live as in list_printers (None: not polled)."""
+    return {"push": "printer_live", "printer_id": printer_id, "live": live}
+
+
 def check_plan(conn, printer_id, plan):
     """Per slot of a plan already keyed by printer slot name: the loaded spool and whether it is enough."""
     _live_printer(conn, printer_id)
@@ -397,8 +402,8 @@ def check_plan(conn, printer_id, plan):
 
 def slot_label(slot):
     """A slot name as the Bambu screen and OrcaSlicer's Device tab show it (CalibrationWizardSavePage)."""
-    if slot in ("ext", "ext2"):
-        return "External spool" if slot == "ext" else "External spool 2"
+    if m := re.fullmatch(r"ext(\d*)", slot or ""):
+        return f"External spool {m[1]}".rstrip()
     m = re.fullmatch(r"ams(\d+)-(\d+)", slot or "")
     if not m:
         return slot

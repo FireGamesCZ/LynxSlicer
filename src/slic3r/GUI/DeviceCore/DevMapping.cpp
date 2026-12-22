@@ -27,6 +27,9 @@ namespace Slic3r
     {
         if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID)) return "ext";
         if (ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) return "ext2";
+        // The H3C's extra external slots, 253 down to 247: ext3 to ext9.
+        for (int id = 247; id < VIRTUAL_TRAY_DEPUTY_ID; ++id)
+            if (ams_id == std::to_string(id)) return "ext" + std::to_string(VIRTUAL_TRAY_MAIN_ID - id + 1);
         return "ams" + ams_id + "-" + tray_id;
     }
 
