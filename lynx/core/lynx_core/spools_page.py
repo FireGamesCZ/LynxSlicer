@@ -26,13 +26,12 @@ PAGE = r"""<!doctype html>
   button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   input, select { background:var(--bg); border:1px solid var(--ctl); border-radius:6px; padding:4px 8px; }
   label { display:flex; flex-direction:column; gap:2px; font-size:12px; color:var(--muted); }
-  form[hidden] { display:none; }
+  [hidden] { display:none !important; }  /* the display of label, form and #error would win otherwise */
   form { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; }
   details { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:8px; }
   summary { cursor:pointer; font-weight:600; }
   details form { margin-top:8px; }
   #error { background:var(--errbg); color:var(--bad); border:1px solid var(--bad); border-radius:6px; padding:8px 12px; margin-bottom:12px; }
-  #error[hidden] { display:none; }
   ul { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:8px; }
   li.item { border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
   li.item .head { gap:8px; } .swatch.small { width:16px; height:16px; }
@@ -496,12 +495,13 @@ PAGE = r"""<!doctype html>
     kind.addEventListener("change", upd); upd();
   }
   var AUTH = { password: "password set", api_key: "API key set" };
+  var HELD = { PAUSED: "paused", ATTENTION: "paused", ERROR: "error" };  // an open job that is not moving
   function printerSub(p) {
     if (p.driver === "bambu") return "Bambu" + (p.serial ? ", serial " + p.serial : ", not tracked");
     var parts = ["PrusaLink", p.host || "no address", AUTH[p.auth] || "no password or API key"], l = p.live;
     if (!p.host || !p.auth) parts.push("not tracked");
     else if (l && l.error) parts.push(l.error);
-    else if (l) parts.push(!l.online ? "offline" : l.percent != null ? "printing, " + l.percent + " %" : "online, " + String(l.state || "").toLowerCase());
+    else if (l) parts.push(!l.online ? "offline" : l.percent != null ? (HELD[l.state] || "printing") + ", " + l.percent + " %" : "online, " + String(l.state || "").toLowerCase());
     return parts.join(", ");
   }
   function printerEditor(p) {

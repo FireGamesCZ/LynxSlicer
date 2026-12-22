@@ -30,7 +30,7 @@ Last updated: 2026-12-22.
 | Layout: sidebar docked on the right on its own AUI layer; a sidebar saved on the left or floating is moved there once (`lynx_sidebar_right`, set when the layout is saved). Known gap: the CAD Design form's saved layout is not migrated | done, reviewed (3 rounds) | headless run 2026-12-16: default layout on the right; a saved left layout came back on the right after a restart |
 | Layout: Print settings tab (TabPrint) and a process preset row under the sidebar's Process header; the sidebar keeps only per-object settings (no Global/Objects switch); option jumps go to the object page only when aimed at an object (`ParamsPanel::objects_intent`, reset after each jump); double-click on the empty canvas opens Print settings | done, reviewed (4 rounds) | headless run 2026-12-16: tabs switch, sidebar shows the row and the object list, idle CPU 0 %; search/jump routing and the edit button checked by reading only |
 | Layout: Filaments and Printers as top-level tabs in `LynxSettingsTabs`; `ParamsDialog` no longer created (files kept identical to upstream) | done, reviewed (4 rounds) | `[LynxLayout]` unit tests; headless run 2026-12-15: tabs switch, leaving Filaments with unsafe temperature pairs warns and Back keeps the tab. Leave/enter hooks were dead before this (Plater's PAGE_CHANGING handler swallowed the event); fixed by binding after the Plater |
-| Filament calibration wizard (Calibration menu; guided steps, Orca's tests, results into the filament preset, test settings restored) | done, reviewed (4 steps, 4–6 rounds each) | `[FilamentCalibration]` unit tests; GUI **not opened yet** (the MCP harness cannot reach the main menu) |
+| Filament calibration wizard (Calibration menu; guided steps, Orca's tests, results into the filament preset, test settings restored) | done, reviewed (4 steps, 4–6 rounds each) | `[FilamentCalibration]` unit tests; GUI **not opened yet** (the MCP harness does not list the title bar's Calibration menu, and KWin's virtual display drops XTest input) |
 | Upstream sync | merged upstream `098cfccad8` (80 commits) on 2026-12-22, all C++ and Python tests rerun and passing, OrcaSlicer's new in-app updater switched off (`offer_orca_releases`, docs/HLSD/updater.md); `23ae328e75` (9 commits) on 2026-12-15; `4d70f35586` (10 commits) and `db8237ecc7` (15) on 2026-12-14; before that `44305b1178`, `f11840579d` | app rebuilt on each side before the merge; Python and C++ tests not rerun after the merge |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
@@ -241,8 +241,8 @@ State on `lynx` after this push:
 - Committed and reviewed: preview legend on the top left, right of the plate list (`8a8af4a8f1`).
 - 3D | Preview switch in the canvas, bottom-left above the navigator (`GLCanvas3D::_render_view_switch`,
   icons `resources/images/canvas_view_*.svg`, `LynxSettingsTabs::select_view`): reviewed in four rounds
-  and fixed (`c3bf12a0b8`, 2026-12-18); clicked both ways headless on the laptop. Not checked: dark mode
-  icons, Windows DPI. Not installed on the desktop yet.
+  and fixed (`c3bf12a0b8`, 2026-12-18); clicked both ways headless on the laptop. Dark mode icons
+  looked at on 2026-12-22. Not checked: Windows DPI. Not installed on the desktop yet.
 - Owner feedback 2026-12-17 on the build: 3D|Preview location should be PrusaSlicer's (done above);
   legend on the left (done); preset edit button, option search, Edit Filament flow all work; the Bambu
   "debugger found" dialog did not come back.
@@ -283,8 +283,10 @@ Not done yet:
   One spool holder per PrusaLink printer (`ext`); MMU3 and XL tools are not modelled. Credentials are stored in
   `spools.sqlite3` in the plug-in's storage: the host has no secret store, and every plug-in can read the data
   folder. The page follows a printer's live state: `watch.Listeners(changed=)` -> `call_after` ->
-  `ui_api.live_push`, only when it changes (whole percent), updating just that row's text. Not done: a real Prusa
-  printer; the printer editor and the live push not tried in the app.
+  `ui_api.live_push`, only when it changes (whole percent), updating just that row's text. Clicked through
+  in the app headless on 2026-12-22 against a fake server: add (both prompts), 12 to 47 to 80 %, paused, offline, rename,
+  the question before deleting a printer with a job running. Not done: a real Prusa
+  printer.
 - Multi-account Bambu (see the handoff above).
 - macOS packaging rule for the plug-in is written but untested.
 
