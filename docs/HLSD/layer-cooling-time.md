@@ -71,7 +71,26 @@ shows when it no longer grows.
 
 ## Fan
 
-The fan interpolates on the estimate of the layer as it is printed, after the slowdown.
+The fan interpolates on the estimate of the layer as it is printed, after the slowdown. This is the normal fan speed
+of the layer.
+
+With `enable_dynamic_fan_speeds`, a wall gets a fan speed by its overlap with the layer below: the four speeds
+`overhang_fan_speed_0` to `overhang_fan_speed_3` at 0, 25, 50 and 75% overlap, linear in between and down to the
+normal fan speed at full overlap. How it relates to the other fan settings:
+
+- It replaces `overhang_fan_threshold`, and `overhang_fan_speed` on walls. Bridges keep `overhang_fan_speed` and
+  `internal_bridge_fan_speed`.
+- `enable_overhang_bridge_fan` switches all cooling for overhangs and bridges, this one too.
+- The normal fan speed is the lower limit.
+- The first layers treat it like `overhang_fan_speed`: no fan during `close_fan_the_first_x_layers`, the speed of
+  `initial_layer_fan_speed`, and the ramp up to `full_fan_speed_layer`. The band above the belt of a belt printer
+  prints without a fan.
+
+`GCode` reads the overlap at the points the overhang detection puts on a path, and asks for a speed with
+`;_OVERHANG_FAN_START<percent>`. Each piece takes the lower speed of its two ends. An overhang within the error of
+the simplified contours counts as full overlap. The fan speeds up at once but slows down only by more than 3%, and a
+path whose speeds are all within 3% gets a single one, which keeps its arcs. `CoolingBuffer` knows the normal fan speed
+and applies the limits above.
 
 ## Cost
 

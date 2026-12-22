@@ -33,6 +33,7 @@ Last updated: 2026-12-22.
 | Layout: Filaments and Printers as top-level tabs in `LynxSettingsTabs`; `ParamsDialog` no longer created (files kept identical to upstream) | done, reviewed (4 rounds) | `[LynxLayout]` unit tests; headless run 2026-12-15: tabs switch, leaving Filaments with unsafe temperature pairs warns and Back keeps the tab. Leave/enter hooks were dead before this (Plater's PAGE_CHANGING handler swallowed the event); fixed by binding after the Plater |
 | Filament calibration wizard (Calibration menu; guided steps, Orca's tests, results into the filament preset, test settings restored) | done, reviewed (4 steps, 4–6 rounds each) | `[FilamentCalibration]` unit tests; GUI **not opened yet** (the MCP harness does not list the title bar's Calibration menu, and KWin's virtual display drops XTest input) |
 | G-code substitutions (`gcode_substitutions`, ported from PrusaSlicer): find/replace rules on the generated G-code, edited in a dialog from Print settings > Others | done, reviewed | Catch2 tests; without rules the CLI writes the same G-code as before; headless run 2026-12-22: rules added, sliced, exported, reverted, kept by a preset and a 3mf |
+| Dynamic fan speeds for overhangs (`enable_dynamic_fan_speeds`, `overhang_fan_speed_0..3`, ported from PrusaSlicer) | done, reviewed (2 rounds) | Catch2 tests; off, the CLI writes the same G-code as before (Marlin, P1S, MK4S); headless run 2026-12-22: fields, greying, dirty marks, saved preset, fan speeds in the exported G-code |
 | Upstream sync | merged upstream `098cfccad8` (80 commits) on 2026-12-22, all C++ and Python tests rerun and passing, OrcaSlicer's new in-app updater switched off (`offer_orca_releases`, docs/HLSD/updater.md); `23ae328e75` (9 commits) on 2026-12-15; `4d70f35586` (10 commits) and `db8237ecc7` (15) on 2026-12-14; before that `44305b1178`, `f11840579d` | app rebuilt on each side before the merge; Python and C++ tests not rerun after the merge |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
@@ -322,4 +323,4 @@ key and removes the install recorded there, so it would replace a user's OrcaSli
 Decisions waiting for the owner:
 - Default branch of the fork: `main` (plain OrcaSlicer) or `lynx`.
 - Commit author e-mail is visible in the public repository.
-- Which of the 38 settings still missing to port next (settings-map.md).
+- Which of the 34 settings still missing to port next (settings-map.md).

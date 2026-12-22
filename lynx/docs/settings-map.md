@@ -5,19 +5,21 @@ Compared `src/libslic3r/PrintConfig.cpp` of PrusaSlicer 2.9.7 (`stable`, 450d70d
 | | Keys |
 |---|---|
 | PrusaSlicer 2.9.7 | 563 |
-| OrcaSlicer | 997 |
-| Same key in both | 300 |
-| PrusaSlicer only | 263 |
+| OrcaSlicer | 1002 |
+| Same key in both | 305 |
+| PrusaSlicer only | 258 |
 
-The counts include the keys ported to LynxSlicer since: `gcode_substitutions` (2026-12-22, same key and values; "whole word" with a regular expression also covers each alternative of `a|b`).
+The counts include the keys ported to LynxSlicer since: `gcode_substitutions` (2026-12-22, same key and values; "whole word" with a regular expression also covers each alternative of `a|b`); on 2026-12-22 also, with the same keys, values and defaults:
 
-The 263 PrusaSlicer-only keys split into:
+- `enable_dynamic_fan_speeds`, `overhang_fan_speed_0` to `overhang_fan_speed_3`: for walls they replace `overhang_fan_threshold`; bridges keep `overhang_fan_speed` and `internal_bridge_fan_speed`. They need `enable_overhang_bridge_fan`. The ramp to `full_fan_speed_layer` scales them, where PrusaSlicer holds them at the normal fan speed.
+
+The 258 PrusaSlicer-only keys split into:
 
 | Group | Keys |
 |---|---|
 | Renamed in Orca, same purpose | 122 |
-| Renamed, behaves differently | 40 |
-| Missing in Orca (FFF) | 38 |
+| Renamed, behaves differently | 39 |
+| Missing in Orca (FFF) | 34 |
 | SLA only | 34 |
 | Not user settings | 29 |
 
@@ -160,7 +162,6 @@ The 263 PrusaSlicer-only keys split into:
 | `color_change_gcode` | Color change G-code | `change_filament_gcode` | shared with tool-change G-code |
 | `complete_objects` | Complete individual objects | `print_sequence` | enum (by layer / by object) instead of a checkbox |
 | `cooling` | Enable auto cooling | `slow_down_for_layer_cooling` | no master switch; closest toggle |
-| `enable_dynamic_fan_speeds` | Enable dynamic fan speeds | `overhang_fan_threshold` | single threshold + speed, not four steps |
 | `external_perimeters_first` | External perimeters first | `wall_sequence` | enum (inner/outer, outer/inner, inner/outer/inner) |
 | `extruder_clearance_height` | Height | `extruder_clearance_height_to_rod` | split into `…_to_rod` and `…_to_lid` |
 | `filament_abrasive` | Abrasive material | `required_nozzle_HRC` | required nozzle hardness (HRC) instead of a flag |
@@ -206,10 +207,6 @@ Priority is a first guess at how much a PrusaSlicer user would notice.
 | `cooling_slowdown_logic` | Cooling slowdown logic | high | used by current Prusa filament profiles |
 | `filament_infill_max_crossing_speed` | Max crossing infill speed | high |  |
 | `filament_infill_max_speed` | Max non-crossing infill speed | high | used by current Prusa filament profiles |
-| `overhang_fan_speed_0` | speed for 0% overlap (bridge) | high | dynamic fan speed by overhang, 4 steps |
-| `overhang_fan_speed_1` | speed for 25% overlap | high |  |
-| `overhang_fan_speed_2` | speed for 50% overlap | high |  |
-| `overhang_fan_speed_3` | speed for 75% overlap | high |  |
 | `automatic_extrusion_widths` | Automatic extrusion widths calculation | medium |  |
 | `avoid_crossing_curled_overhangs` | Avoid crossing curled overhangs (Experimental) | medium |  |
 | `extra_perimeters` | Extra perimeters if needed | medium | "extra perimeters if needed" |

@@ -23,6 +23,7 @@
 
 #include <boost/nowide/fstream.hpp>
 #include "libslic3r/Config.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -2368,4 +2369,35 @@ TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layou
         resize_flush_volumes_matrix(config, 2, 1);
         CHECK(matrix() == std::vector<double>{ 0, 123, 456, 0 });
     }
+}
+
+// The keys, values and defaults are PrusaSlicer's, so its filament profiles carry over.
+TEST_CASE("Dynamic fan speeds are filament settings that survive saving", "[Config]")
+{
+    const DynamicPrintConfig defaults = DynamicPrintConfig::full_print_config();
+    CHECK_FALSE(defaults.opt_bool("enable_dynamic_fan_speeds", 0));
+    for (const char *key : { "overhang_fan_speed_0", "overhang_fan_speed_1", "overhang_fan_speed_2", "overhang_fan_speed_3" })
+        CHECK(defaults.opt_int(key, 0) == 0);
+
+    const std::vector<std::pair<std::string, std::string>> values {
+        { "enable_dynamic_fan_speeds", "1,0" }, { "overhang_fan_speed_0", "100,0" }, { "overhang_fan_speed_1", "75,1" },
+        { "overhang_fan_speed_2", "50,2" }, { "overhang_fan_speed_3", "25,3" },
+    };
+    DynamicPrintConfig config;
+    for (const auto &[key, value] : values) {
+        const std::vector<std::string> &options = Preset::filament_options();
+        CHECK(std::find(options.begin(), options.end(), key) != options.end());
+        config.set_deserialize_strict(key, value);
+    }
+    // A filament preset and the settings of a 3mf project are both written this way.
+    const std::string from = GENERATE("User", "project");
+    ScopedTemporaryFile file(".json");
+    config.save_to_json(file.string(), "cooling", from, "1.0.0.0");
+    DynamicPrintConfig loaded;
+    ConfigSubstitutionContext context(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(loaded.load_from_json(file.string(), context, true, key_values, reason) == 0);
+    for (const auto &[key, value] : values)
+        CHECK(loaded.opt_serialize(key) == value);
 }

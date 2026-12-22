@@ -2190,6 +2190,40 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back("95%");
     def->set_default_value(new ConfigOptionEnumsGeneric{ (int)Overhang_threshold_bridge });
 
+    def = this->add("enable_dynamic_fan_speeds", coBools);
+    def->label = L("Dynamic fan speeds for overhangs");
+    def->tooltip = L("Set the part cooling fan speed of walls by how much they overlap the layer below, with the four speeds below, instead of "
+                     "by the overhang cooling activation threshold.\n\n"
+                     "Bridge infill keeps its own fan speeds, external and internal. Walls that hang in the air use the speed for 0% overlap. "
+                     "The fan never runs slower on an overhang than the layer time asks for, and the settings for the first layers apply as usual.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBools{ false });
+
+    // xgettext:no-c-format, no-boost-format
+    const char *dynamic_fan_speed_tooltip = L("Part cooling fan speed for a wall that overlaps the layer below by this share of its line width: 100% is a fully supported wall, "
+                                              "0% a wall in the air. Speeds for overlaps in between are interpolated, down to the normal fan speed "
+                                              "at 100%. A speed below the normal fan speed has no effect.");
+    const std::array<const char *, 4> dynamic_fan_speed_labels {
+        // xgettext:no-c-format, no-boost-format
+        L("Fan speed at 0% overlap"),
+        // xgettext:no-c-format, no-boost-format
+        L("Fan speed at 25% overlap"),
+        // xgettext:no-c-format, no-boost-format
+        L("Fan speed at 50% overlap"),
+        // xgettext:no-c-format, no-boost-format
+        L("Fan speed at 75% overlap")
+    };
+    for (size_t i = 0; i < dynamic_fan_speed_labels.size(); ++i) {
+        def = this->add("overhang_fan_speed_" + std::to_string(i), coInts);
+        def->label = dynamic_fan_speed_labels[i];
+        def->tooltip = dynamic_fan_speed_tooltip;
+        def->sidetext = "%";
+        def->min = 0;
+        def->max = 100;
+        def->mode = comAdvanced;
+        def->set_default_value(new ConfigOptionInts{ 0 });
+    }
+
     def = this->add("bridge_angle", coFloat);
     def->label = L("External bridge infill direction");
     def->category = L("Strength");

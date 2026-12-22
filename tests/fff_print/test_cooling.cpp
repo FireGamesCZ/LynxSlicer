@@ -7,17 +7,22 @@
 #include "test_helpers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/ExtrusionProcessor.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/libslic3r.h"
+#include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -413,4 +418,328 @@ TEST_CASE("Layer cooling slowdown keeps outer walls out of the resonance avoidan
     REQUIRE(with.size() == without.size());
     for (size_t i = 0; i < with.size(); ++i)
         CHECK(with[i].time > 0.99 * std::min(without[i].time, minimum_layer_time));
+}
+
+// A prism, 20 mm wide and deep at the bottom, whose +X, +Y, -X and -Y sides lean outwards by slopes mm per mm of height.
+static TriangleMesh leaning_prism(const std::array<double, 4> &slopes, double height)
+{
+    const float h = float(height), x1 = float(20. + slopes[0] * height), y1 = float(20. + slopes[1] * height), x0 = float(-slopes[2] * height),
+                y0 = float(-slopes[3] * height);
+    return TriangleMesh(std::vector<Vec3f>{ { 0, 0, 0 }, { 20, 0, 0 }, { 20, 20, 0 }, { 0, 20, 0 }, { x0, y0, h }, { x1, y0, h }, { x1, y1, h }, { x0, y1, h } },
+                        std::vector<Vec3i32>{ { 0, 2, 1 }, { 0, 3, 2 }, { 4, 5, 6 }, { 4, 6, 7 }, { 0, 1, 5 }, { 0, 5, 4 },
+                                              { 1, 2, 6 }, { 1, 6, 5 }, { 2, 3, 7 }, { 2, 7, 6 }, { 3, 0, 4 }, { 3, 4, 7 } });
+}
+
+// Only the +X side leans.
+static TriangleMesh leaning_prism(double slope, double height = 10.) { return leaning_prism({ slope, 0., 0., 0. }, height); }
+
+static constexpr double prism_layer_height = 0.2;
+static constexpr double prism_wall_width   = 0.5;
+static constexpr int    prism_normal_fan   = 10;
+
+// One outer wall per layer, the same normal fan speed on every layer, and dynamic fan speeds of 100, 80, 60 and 40%.
+static DynamicPrintConfig dynamic_fan_config(DynamicPrintConfig config = DynamicPrintConfig::full_print_config())
+{
+    config.set_deserialize_strict({
+        { "bottom_shell_layers",            0 },
+        { "brim_type",                      "no_brim" },
+        { "close_fan_the_first_x_layers",   0 },
+        { "enable_dynamic_fan_speeds",      true },
+        { "enable_overhang_bridge_fan",     true },
+        { "enable_overhang_speed",          false },
+        { "fan_max_speed",                  prism_normal_fan },
+        { "fan_min_speed",                  prism_normal_fan },
+        { "full_fan_speed_layer",           0 },
+        { "initial_layer_print_height",     prism_layer_height },
+        { "layer_height",                   prism_layer_height },
+        { "outer_wall_line_width",          prism_wall_width },
+        { "overhang_fan_speed",             70 },
+        { "overhang_fan_speed_0",           100 },
+        { "overhang_fan_speed_1",           80 },
+        { "overhang_fan_speed_2",           60 },
+        { "overhang_fan_speed_3",           40 },
+        { "overhang_fan_threshold",         "0%" },
+        { "reduce_fan_stop_start_freq",     true },
+        { "skirt_loops",                    0 },
+        { "slow_down_for_layer_cooling",    false },
+        { "sparse_infill_density",          "0%" },
+        { "top_shell_layers",               0 },
+        { "wall_loops",                     1 },
+    });
+    return config;
+}
+
+// Per layer, the fan speeds in percent of the long extrusions along the leaning side, and along the side opposite.
+struct PrismFans
+{
+    std::vector<double> leaning;
+    std::vector<double> vertical;
+};
+
+static std::vector<PrismFans> prism_fans(const TriangleMesh &mesh, const DynamicPrintConfig &config)
+{
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    GCodeProcessorResult result;
+    gcode(print, &result);
+    struct Side { double x; double fan; };
+    std::vector<std::vector<Side>> layers;
+    for (size_t i = 1; i < result.moves.size(); ++i) {
+        const GCodeProcessorResult::MoveVertex &from = result.moves[i - 1], &to = result.moves[i];
+        if (to.type != EMoveType::Extrude || !is_perimeter(to.extrusion_role) || std::abs(from.position.x() - to.position.x()) > 0.01 ||
+            std::abs(from.position.y() - to.position.y()) < 5.)
+            continue;
+        if (to.layer_id >= layers.size())
+            layers.resize(to.layer_id + 1);
+        layers[to.layer_id].push_back({ to.position.x(), to.fan_speed });
+    }
+    std::vector<PrismFans> fans(layers.size());
+    for (size_t i = 0; i < layers.size(); ++i) {
+        const auto [low, high] = std::minmax_element(layers[i].begin(), layers[i].end(), [](const Side &a, const Side &b) { return a.x < b.x; });
+        for (const Side &side : layers[i])
+            (side.x - low->x > high->x - side.x ? fans[i].leaning : fans[i].vertical).push_back(side.fan);
+    }
+    return fans;
+}
+
+TEST_CASE("Dynamic fan speed is interpolated between the speeds set for each overlap", "[Cooling]")
+{
+    constexpr std::array<int, 4> speeds{ 100, 80, 50, 30 };
+    const auto [overlap, expected] = GENERATE(table<float, float>({
+        { -1.f, 100.f }, { 0.f, 100.f }, { 0.125f, 90.f }, { 0.25f, 80.f }, { 0.375f, 65.f }, { 0.5f, 50.f }, { 0.625f, 40.f },
+        { 0.75f, 30.f }, { 0.875f, 15.f }, { 1.f, 0.f }, { 1.5f, 0.f },
+    }));
+    CHECK_THAT(dynamic_fan_speed(speeds, overlap), Catch::Matchers::WithinAbs(expected, 1e-4));
+    // A supported wall that reads as a small overhang keeps the normal fan speed, and the set speeds hold.
+    CHECK_THAT(dynamic_fan_speed(speeds, 0.95f, 0.95f), Catch::Matchers::WithinAbs(0., 1e-4));
+    CHECK_THAT(dynamic_fan_speed(speeds, 0.75f, 0.95f), Catch::Matchers::WithinAbs(30., 1e-4));
+    CHECK_THAT(dynamic_fan_speed(speeds, 0.75f, 0.75f), Catch::Matchers::WithinAbs(0., 1e-4));
+}
+
+TEST_CASE("Dynamic fan speeds follow the overlap of a wall", "[Cooling]")
+{
+    const std::string generator      = GENERATE("classic", "arachne");
+    const bool        overhang_speed = GENERATE(false, true);
+    const auto [overlap, expected]   = GENERATE(table<double, double>({
+        { -0.5, 100. }, { 0.25, 80. }, { 0.375, 70. }, { 0.5, 60. }, { 0.75, 40. },
+        // Interpolated below the normal fan speed, which wins.
+        { 0.95, prism_normal_fan }, { 1., prism_normal_fan },
+    }));
+    CAPTURE(generator, overhang_speed, overlap);
+    DynamicPrintConfig config = dynamic_fan_config();
+    config.set_deserialize_strict({ { "wall_generator", generator }, { "enable_overhang_speed", overhang_speed } });
+
+    const std::vector<PrismFans> layers = prism_fans(leaning_prism((1. - overlap) * prism_wall_width / prism_layer_height, 4.), config);
+    REQUIRE(layers.size() > 15);
+    for (size_t i = 1; i < layers.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE_FALSE(layers[i].leaning.empty());
+        REQUIRE_FALSE(layers[i].vertical.empty());
+        for (double fan : layers[i].leaning)
+            CHECK_THAT(fan, Catch::Matchers::WithinAbs(expected, 2.));
+        for (double fan : layers[i].vertical)
+            CHECK_THAT(fan, Catch::Matchers::WithinAbs(prism_normal_fan, 0.5));
+    }
+}
+
+// The moves and commands of a G-code, without its comments: the time it was generated and the settings.
+static std::string without_comments(const std::string &gcode)
+{
+    std::istringstream input(gcode);
+    std::string        line, out;
+    while (std::getline(input, line))
+        if (!line.empty() && line.front() != ';')
+            out += line + '\n';
+    return out;
+}
+
+TEST_CASE("Overhang fan speeds by overlap change nothing while dynamic fan speeds are off", "[Cooling]")
+{
+    // Dynamic fan speeds are off, or all cooling for overhangs and bridges is.
+    const bool overhang_fan = GENERATE(false, true);
+    DynamicPrintConfig config = dynamic_fan_config();
+    config.set_deserialize_strict({ { "enable_overhang_bridge_fan", overhang_fan }, { "enable_dynamic_fan_speeds", !overhang_fan } });
+    const std::string with_speeds = without_comments(slice({ leaning_prism(1.), mesh(TestMesh::bridge) }, config));
+    config.set_deserialize_strict({ { "enable_dynamic_fan_speeds", false }, { "overhang_fan_speed_0", 0 }, { "overhang_fan_speed_1", 0 },
+                                    { "overhang_fan_speed_2", 0 }, { "overhang_fan_speed_3", 0 } });
+    const std::string without_speeds = without_comments(slice({ leaning_prism(1.), mesh(TestMesh::bridge) }, config));
+    REQUIRE_FALSE(without_speeds.empty());
+    CHECK((with_speeds == without_speeds));
+}
+
+TEST_CASE("Bridges keep the overhang fan speed with dynamic fan speeds", "[Cooling]")
+{
+    DynamicPrintConfig config = dynamic_fan_config();
+    config.set_deserialize_strict({ { "bottom_shell_layers", 3 }, { "top_shell_layers", 3 }, { "sparse_infill_density", "15%" } });
+    Print print;
+    Model model;
+    init_print({ mesh(TestMesh::bridge) }, print, model, config);
+    GCodeProcessorResult result;
+    CHECK(gcode(print, &result).find("_FAN_START") == std::string::npos);
+    std::set<int> bridge_fans, infill_fans;
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves)
+        if (move.type == EMoveType::Extrude) {
+            if (move.extrusion_role == erBridgeInfill)
+                bridge_fans.insert(int(std::lround(move.fan_speed)));
+            else if (is_infill(move.extrusion_role) && !is_bridge(move.extrusion_role))
+                infill_fans.insert(int(std::lround(move.fan_speed)));
+        }
+    CHECK(bridge_fans == std::set<int>{ 70 });
+    CHECK(infill_fans == std::set<int>{ prism_normal_fan });
+}
+
+TEST_CASE("Dynamic fan speeds follow the settings for the first layers", "[Cooling]")
+{
+    constexpr int no_fan_layers  = 3;
+    constexpr int full_fan_layer = 8;
+    // The first layer without a fan, or with a fan of its own that the ramp starts from.
+    const bool first_layer_fan = GENERATE(false, true);
+    DynamicPrintConfig config = dynamic_fan_config();
+    config.set_deserialize_strict({
+        { "close_fan_the_first_x_layers", first_layer_fan ? 0 : no_fan_layers },
+        { "full_fan_speed_layer",         full_fan_layer },
+        { "initial_layer_fan_speed",      first_layer_fan ? 30 : -1 },
+    });
+    // Half a line width per layer.
+    const std::vector<PrismFans> layers = prism_fans(leaning_prism(0.5 * prism_wall_width / prism_layer_height, 4.), config);
+    REQUIRE(layers.size() > full_fan_layer);
+    for (int i = 0; i < int(layers.size()); ++i) {
+        CAPTURE(i);
+        const double t = first_layer_fan ? double(i) / (full_fan_layer - 1) : double(i + 1 - no_fan_layers) / (full_fan_layer - no_fan_layers);
+        const double full = i == 0 ? prism_normal_fan : 60.;
+        const double expected = t >= 1.          ? full :
+                                first_layer_fan  ? 30. + t * (full - 30.) :
+                                i >= no_fan_layers ? t * full : 0.;
+        REQUIRE_FALSE(layers[i].leaning.empty());
+        for (double fan : layers[i].leaning)
+            CHECK_THAT(fan, Catch::Matchers::WithinAbs(expected, 2.));
+    }
+}
+
+TEST_CASE("Dynamic fan speeds do not flood the G-code of an evenly overhanging wall", "[Cooling]")
+{
+    DynamicPrintConfig config = dynamic_fan_config();
+    config.set_deserialize_strict({ { "enable_arc_fitting", "enabled" }, { "layer_change_gcode", ";TEST_LAYER" } });
+    // An upturned frustum that widens by half a line width per layer, all the way around.
+    TriangleMesh frustum(its_make_frustum(40., 16.));
+    frustum.rotate_x(float(PI));
+    const std::string gcode = slice({ frustum }, config);
+    std::istringstream input(gcode);
+    std::string        line;
+    std::vector<int>   commands;
+    bool               arcs = false;
+    while (std::getline(input, line)) {
+        if (line == ";TEST_LAYER")
+            commands.push_back(0);
+        else if (commands.size() > 5 && line.rfind("M106 S", 0) == 0)
+            ++commands.back();
+        arcs |= commands.size() > 5 && (line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0);
+    }
+    REQUIRE(commands.size() > 70);
+    CHECK(std::regex_search(gcode, std::regex("\nM106 S153(?![0-9])"))); // 60% of 255
+    CHECK(*std::max_element(commands.begin(), commands.end()) <= 3);
+    CHECK(arcs);
+}
+
+TEST_CASE("The dynamic fan speed ignores small drops along a wall, but no rise and no larger drop", "[Cooling]")
+{
+    // The sides in print order ask for 78, 80, 78 and 60%: overlaps of 27.5, 25, 27.5 and 50%.
+    std::array<double, 4> slopes{ 0.275, 0.25, 0.275, 0.5 };
+    for (double &slope : slopes)
+        slope = (1. - slope) * prism_wall_width / prism_layer_height;
+    Print print;
+    Model model;
+    init_print({ leaning_prism(slopes, 3.) }, print, model, dynamic_fan_config());
+    GCodeProcessorResult result;
+    gcode(print, &result);
+    // By layer, the fan speed of each wall move and the side it is on, or -1 for the short moves at the corners.
+    std::map<size_t, std::vector<std::pair<int, double>>> layers;
+    for (size_t i = 1; i < result.moves.size(); ++i) {
+        const GCodeProcessorResult::MoveVertex &from = result.moves[i - 1], &to = result.moves[i];
+        if (to.type != EMoveType::Extrude || !is_perimeter(to.extrusion_role) || to.layer_id < 2)
+            continue;
+        const Vec3f move = to.position - from.position;
+        const int   side = move.head<2>().norm() < 5.f ? -1 : std::abs(move.x()) < std::abs(move.y()) ? (move.y() > 0.f ? 0 : 2) : (move.x() < 0.f ? 1 : 3);
+        layers[to.layer_id].emplace_back(side, to.fan_speed);
+    }
+    REQUIRE(layers.size() > 10);
+    constexpr std::array<double, 4> expected{ 78., 80., 80., 60. };
+    for (const auto &[layer, moves] : layers) {
+        CAPTURE(layer);
+        std::set<int> sides;
+        int           changes = 0;
+        for (size_t i = 0; i < moves.size(); ++i) {
+            const auto [side, fan] = moves[i];
+            if (side >= 0) {
+                CAPTURE(side);
+                sides.insert(side);
+                CHECK_THAT(fan, Catch::Matchers::WithinAbs(expected[side], 0.9));
+            }
+            changes += std::abs(fan - moves[(i + 1) % moves.size()].second) > 0.1;
+        }
+        CHECK(sides.size() == 4);
+        // Around the loop, a large and a small rise and the large drop, but not the small one.
+        CHECK(changes == 3);
+    }
+}
+
+TEST_CASE("A dynamic fan speed ends with its filament", "[Cooling][MultiFilament]")
+{
+    // The second filament cools overhangs with its own dynamic speeds, by the threshold, or not at all.
+    const auto [dynamic, overhang_fan, second_fan] = GENERATE(table<bool, bool, int>(
+        { { true, true, 90 }, { true, true, 60 }, { false, true, 70 }, { false, false, prism_normal_fan } }));
+    // The layers alternate the order of the filaments, so one of these irons the second object right after the first one's wall.
+    const int shorter_by = GENERATE(0, 1);
+    CAPTURE(dynamic, overhang_fan, second_fan, shorter_by);
+    DynamicPrintConfig config = dynamic_fan_config(multifilament_config(2));
+    const std::string normal = "10,10";
+    config.set_deserialize_strict({ { "filament_self_index", "1,2" } });
+    constexpr int ironing_fan = 30;
+    const std::string speeds = "60," + std::to_string(dynamic ? second_fan : 90);
+    config.set_deserialize_strict({
+        { "close_fan_the_first_x_layers", "0,0" },
+        { "enable_dynamic_fan_speeds",    dynamic ? "1,1" : "1,0" },
+        { "enable_overhang_bridge_fan",   overhang_fan ? "1,1" : "1,0" },
+        { "enable_prime_tower",           false },
+        { "fan_max_speed",                normal },
+        { "fan_min_speed",                normal },
+        { "full_fan_speed_layer",         "0,0" },
+        { "ironing_fan_speed",            "-1," + std::to_string(ironing_fan) },
+        { "overhang_fan_speed",           "70,70" },
+        { "overhang_fan_speed_0",         speeds },
+        { "overhang_fan_speed_1",         speeds },
+        { "overhang_fan_speed_2",         speeds },
+        { "overhang_fan_speed_3",         speeds },
+        { "overhang_fan_threshold",       "25%,25%" },
+        { "reduce_fan_stop_start_freq",   "1,1" },
+        { "slow_down_for_layer_cooling",  "0,0" },
+    });
+    Print print;
+    Model model;
+    // An upturned pyramid frustum whose sides all lean out by half a line width per layer, so that every filament change
+    // comes while the fan runs at a dynamic speed.
+    const auto frustum = [](double height) {
+        const double growth = 0.5 * prism_wall_width / prism_layer_height * height;
+        TriangleMesh mesh(its_make_frustum(2. * growth / std::cos(PI / 4.), height, PI / 2.));
+        mesh.rotate_x(float(PI));
+        return mesh;
+    };
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> filaments{
+        { { "extruder", 1 } }, { { "extruder", 2 }, { "ironing_type", "top" }, { "top_shell_layers", 1 } } };
+    init_print(std::vector<TriangleMesh>{ frustum(5.), frustum(5. - shorter_by * prism_layer_height) }, print, model, config, &filaments);
+    GCodeProcessorResult result;
+    gcode(print, &result);
+    std::array<std::set<int>, 2> fans;
+    std::set<int> ironing_fans;
+    for (size_t i = 1; i < result.moves.size(); ++i) {
+        const GCodeProcessorResult::MoveVertex &from = result.moves[i - 1], &to = result.moves[i];
+        if (to.layer_id > 1 && to.type == EMoveType::Extrude && is_perimeter(to.extrusion_role) && (from.position - to.position).norm() > 5.f)
+            fans[to.extruder_id].insert(int(std::lround(to.fan_speed)));
+        if (to.type == EMoveType::Extrude && to.extrusion_role == erIroning)
+            ironing_fans.insert(int(std::lround(to.fan_speed)));
+    }
+    CHECK(ironing_fans == std::set<int>{ ironing_fan });
+    CHECK(fans[0] == std::set<int>{ 60 });
+    CHECK(fans[1] == std::set<int>{ second_fan });
 }

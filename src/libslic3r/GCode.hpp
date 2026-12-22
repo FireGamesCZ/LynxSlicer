@@ -868,6 +868,9 @@ protected:
     // ORCA: Add support for role based fan speed control
     std::array<bool, ExtrusionRole::erCount> m_is_role_based_fan_on;
     std::array<int, ExtrusionRole::erCount>  m_role_based_fan_marker_layer;
+    // ORCA: The dynamic fan speed the overhang fan is on at, or -1, and the filament of the last overhang fan marker.
+    int                                 m_dynamic_fan_speed { -1 };
+    unsigned int                        m_dynamic_fan_filament { 0 };
     // Markers for the Pressure Equalizer to recognize the extrusion type.
     // The Pressure Equalizer removes the markers from the final G-code.
     bool                                m_enable_extrusion_role_markers;

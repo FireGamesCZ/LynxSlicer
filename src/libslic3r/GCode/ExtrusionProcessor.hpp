@@ -21,6 +21,7 @@
 
 #include <Eigen/Core>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,23 @@ template<int Dim> struct ExtendedPoint
     float distance;
     float curvature;
 };
+
+// ORCA: Fan speeds closer than this, in percent, count as the same.
+constexpr float dynamic_fan_speed_tolerance = 3.f;
+
+// ORCA: Dynamic fan speed of a wall, in percent, by its overlap with the layer below (0 to 1): the speeds set for 0, 25, 50 and
+// 75% overlap, linear in between and down to zero, the normal fan speed, at full_overlap.
+inline float dynamic_fan_speed(const std::array<int, 4> &speeds, float overlap, float full_overlap = 1.f)
+{
+    if (overlap >= full_overlap)
+        return 0.f;
+    if (overlap >= 0.75f)
+        return float(speeds[3]) * (full_overlap - overlap) / (full_overlap - 0.75f);
+    const float  position = 4.f * std::max(overlap, 0.f);
+    const size_t i        = std::min<size_t>(size_t(position), 2);
+    const float  t        = position - float(i);
+    return (1.f - t) * float(speeds[i]) + t * float(speeds[i + 1]);
+}
 
 // A KNOWN_DISTANCES functor that knows no distances, so every input point is queried.
 struct NoKnownDistances
@@ -62,7 +80,9 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                                                               float                                   fan_overlap_threshold = -1.0f,
                                                               // Returns an input point's signed distance if already known, else nullptr.
                                                               const KNOWN_DISTANCES&                  known_distance = KNOWN_DISTANCES{},
-                                                              bool                                    preserve_speedups = false)
+                                                              bool                                    preserve_speedups = false,
+                                                              // Fan speed in percent by overlap. Replaces fan_overlap_threshold.
+                                                              const std::function<float(float)>&      overlap_to_fan_speed = {})
 {
     bool   looped     = input_points.front() == input_points.back();
     std::function<size_t(size_t,size_t)> get_prev_index = [](size_t idx, size_t count) {
@@ -153,20 +173,25 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // added to a path can therefore only change the G-code where it prints at a different speed or fan state from the
     // points either side of it, and the passes below add points there and nowhere else.
     const float width_inv = 1.f / flow_width;
-    // Whether an overhang distance turns the overhang fan on. The overlap test check_overhang_fan applies in GCode.cpp.
-    auto fan_on = [fan_overlap_threshold, width_inv](float distance) {
-        return fan_overlap_threshold >= 0.f && 1.f - distance * width_inv <= fan_overlap_threshold;
+    // The overhang fan at an overhang distance: its dynamic speed, or 100 where it is on and 0 where it is off.
+    // The overlap test check_overhang_fan applies in GCode.cpp.
+    auto fan_at = [fan_overlap_threshold, width_inv, &overlap_to_fan_speed](float distance) {
+        const float overlap = 1.f - distance * width_inv;
+        if (overlap_to_fan_speed)
+            return overlap_to_fan_speed(overlap);
+        return fan_overlap_threshold >= 0.f && overlap <= fan_overlap_threshold ? 100.f : 0.f;
     };
+    auto cooled_more = [&fan_at](float a, float b) { return fan_at(a) > fan_at(b) + dynamic_fan_speed_tolerance; };
     // Whether two overhang distances are interchangeable ie have the same speed (beyond a 1mm/sec threshold that gcode.cpp filters out on) 
     // and the same fan state.
-    auto same_speed_and_fan = [&distance_to_speed, &fan_on](float a, float b) {
-        return std::abs(distance_to_speed(a) - distance_to_speed(b)) <= 1.f && fan_on(a) == fan_on(b);
+    auto same_speed_and_fan = [&distance_to_speed, &cooled_more](float a, float b) {
+        return std::abs(distance_to_speed(a) - distance_to_speed(b)) <= 1.f && !cooled_more(a, b) && !cooled_more(b, a);
     };
     // Whether the first overhang distance prints slower than the second, beyond the 1mm/sec gcode.cpp tolerance, or turns the overhang
     // fan on where the second does not. Against a supported point (overhang distance 0) it tells whether an end is
     // affected by the overhang.
-    auto slower_or_cooled = [&distance_to_speed, &fan_on](float a, float b) {
-        return distance_to_speed(a) < distance_to_speed(b) - 1.f || (fan_on(a) && !fan_on(b));
+    auto slower_or_cooled = [&distance_to_speed, &cooled_more](float a, float b) {
+        return distance_to_speed(a) < distance_to_speed(b) - 1.f || cooled_more(a, b);
     };
     // Whether an overhang distance prints faster than a supported point, beyond the 1mm/sec gcode.cpp tolerance.
     auto speeds_up = [&distance_to_speed](float distance) {
@@ -181,7 +206,7 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // instead of one reading being spread across all of it.
     // Probe when the path can slow down, speed up or switch the fan. The speed callback tells
     // which samples would change the G-code.
-    if (PREV_LAYER_BOUNDARY_OFFSET && ADD_INTERSECTIONS && distance_to_speed && (min_distance > 0 || fan_overlap_threshold >= 0.f || preserve_speedups)) {
+    if (PREV_LAYER_BOUNDARY_OFFSET && ADD_INTERSECTIONS && distance_to_speed && (min_distance > 0 || fan_overlap_threshold >= 0.f || preserve_speedups || overlap_to_fan_speed)) {
         // Probe at least this densely before treating matching samples as evidence that a span is uniform. The
         // segmentation pass below splits a slowdown only on lines of 2mm or more, and every pass here drops points
         // closer together than min_spacing, so finer discovery would not produce a more precise transition. A
@@ -341,8 +366,8 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                             };
                             const int   rank0  = rank(cut[0].distance);
                             const int   rank1  = rank(cut[1].distance);
-                            const bool  fan0   = fan_on(cut[0].distance);
-                            const bool  fan1   = fan_on(cut[1].distance);
+                            const bool  fan0   = cooled_more(cut[0].distance, cut[1].distance);
+                            const bool  fan1   = cooled_more(cut[1].distance, cut[0].distance);
                             const float speed0 = distance_to_speed(cut[0].distance);
                             const float speed1 = distance_to_speed(cut[1].distance);
                             const bool  second_matters_more =
@@ -518,6 +543,8 @@ struct ProcessedPoint
     Point3 p;
     float speed = 1.0f;
     float overlap = 1.0f;
+    // The overlap at the point itself, not lowered by the next point or by curled edges.
+    float point_overlap = 1.0f;
 };
 
 class ExtrusionQualityEstimator
@@ -587,7 +614,9 @@ public:
                                                            // Overhang in mm that a supported wall may read because
                                                            // contours are simplified. Speeds that start at 0% start
                                                            // beyond it instead, except for curled edges.
-                                                           float                               contour_error = 0.f)
+                                                           float                               contour_error = 0.f,
+                                                           // Fan speed in percent by overlap. Replaces fan_overlap_threshold.
+                                                           const std::function<float(float)>  &overlap_to_fan_speed = {})
     {
         size_t                               speed_sections_count = std::min(overlaps.values.size(), speeds.values.size());
         std::vector<std::pair<float, float>> speed_sections;
@@ -712,7 +741,7 @@ public:
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                speed_change_distance, calculate_speed, fan_overlap_threshold,
-                                                               known_distance, has_speedup);
+                                                               known_distance, has_speedup, overlap_to_fan_speed);
         const auto width_inv = 1.0f / path.width;
         std::vector<ProcessedPoint> processed_points;
         processed_points.reserve(extended_points.size());
@@ -784,7 +813,7 @@ public:
             
             float overlap = std::min(1 - (curr.distance+artificial_distance_to_curled_lines) * width_inv, 1 - (next.distance+artificial_distance_to_curled_lines) * width_inv);
 
-            processed_points.push_back({Point3(scaled(curr.position)), extrusion_speed, overlap});
+            processed_points.push_back({Point3(scaled(curr.position)), extrusion_speed, overlap, 1.f - curr.distance * width_inv});
         }
         return processed_points;
     }

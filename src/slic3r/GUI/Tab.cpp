@@ -5545,6 +5545,9 @@ void TabFilament::build()
         optgroup->append_single_option_line("enable_overhang_bridge_fan", "material_cooling#force-cooling-for-overhangs-and-bridges");
         optgroup->append_single_option_line("overhang_fan_threshold", "material_cooling#overhang-cooling-activation-threshold");
         optgroup->append_single_option_line("overhang_fan_speed", "material_cooling#overhangs-and-external-bridges-fan-speed");
+        optgroup->append_single_option_line("enable_dynamic_fan_speeds");
+        for (const char *opt_key : {"overhang_fan_speed_0", "overhang_fan_speed_1", "overhang_fan_speed_2", "overhang_fan_speed_3"})
+            optgroup->append_single_option_line(opt_key);
         optgroup->append_single_option_line("internal_bridge_fan_speed", "material_cooling#internal-bridges-fan-speed"); // ORCA: Add support for separate internal bridge fan speed control
         optgroup->append_single_option_line("support_material_interface_fan_speed", "material_cooling#support-interface-fan-speed");
         optgroup->append_single_option_line("ironing_fan_speed", "material_cooling#ironing-fan-speed"); // ORCA: Add support for ironing fan speed control
@@ -5752,8 +5755,16 @@ void TabFilament::toggle_options()
 
     if (m_active_page->title() == L("Cooling")) {
         bool has_enable_overhang_bridge_fan = m_config->opt_bool("enable_overhang_bridge_fan", 0);
-        for (auto el : {"overhang_fan_speed", "overhang_fan_threshold", "internal_bridge_fan_speed"}) // ORCA: Add support for separate internal bridge fan speed control
-            toggle_option(el, has_enable_overhang_bridge_fan, -1, _L("Enable cooling for overhangs and bridges to edit this setting."));
+        const wxString overhang_bridge_fan_reason = _L("Enable cooling for overhangs and bridges to edit this setting.");
+        for (auto el : {"overhang_fan_speed", "internal_bridge_fan_speed", "enable_dynamic_fan_speeds"}) // ORCA: Add support for separate internal bridge fan speed control
+            toggle_option(el, has_enable_overhang_bridge_fan, -1, overhang_bridge_fan_reason);
+        // Orca: the dynamic fan speeds take the place of the overhang threshold.
+        const bool has_dynamic_fan_speeds = m_config->opt_bool("enable_dynamic_fan_speeds", 0);
+        toggle_option("overhang_fan_threshold", has_enable_overhang_bridge_fan && !has_dynamic_fan_speeds, -1,
+            has_enable_overhang_bridge_fan ? _L("The dynamic fan speeds for overhangs replace this threshold.") : overhang_bridge_fan_reason);
+        for (auto el : {"overhang_fan_speed_0", "overhang_fan_speed_1", "overhang_fan_speed_2", "overhang_fan_speed_3"})
+            toggle_option(el, has_enable_overhang_bridge_fan && has_dynamic_fan_speeds, -1,
+                has_enable_overhang_bridge_fan ? _L("Enable dynamic fan speeds for overhangs to edit this setting.") : overhang_bridge_fan_reason);
 
         // Orca: toggle dont slow down for external perimeters if
         bool has_slow_down_for_layer_cooling = m_config->opt_bool("slow_down_for_layer_cooling", 0);
