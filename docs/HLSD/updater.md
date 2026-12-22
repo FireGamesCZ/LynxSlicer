@@ -1,5 +1,11 @@
 # In-app updater — High Level Design
 
+> **LynxSlicer:** the updater is off. The update service and the releases behind it are OrcaSlicer's, so
+> installing one would replace LynxSlicer with OrcaSlicer. `offer_orca_releases` in `GUI_App.cpp` stops every
+> check before it reaches the network (Sparkle on macOS included), Help → Check for Updates opens the
+> LynxSlicer releases page, and the Update channel preference is hidden. The rest describes upstream's design,
+> which the code keeps so that merges stay simple.
+
 ## Why it exists
 
 OrcaSlicer is installed by many routes: an NSIS installer, a portable zip, a DMG, an

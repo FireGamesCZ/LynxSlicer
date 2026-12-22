@@ -29,6 +29,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/UpdateHandoff.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r_version.h"
 #include "test_utils.hpp"
 
 using namespace Slic3r;
@@ -169,7 +170,7 @@ TEST_CASE("The updater cache belongs to the OS cache directory", "[UpdateHandoff
 
     const fs::path cache = fs::path(updater_cache_dir());
     CHECK(cache.filename() == "updater");
-    CHECK(cache.parent_path().filename() == "OrcaSlicer");
+    CHECK(cache.parent_path().filename() == SLIC3R_APP_KEY);
 
     // The whole point of the move: nothing is written into the data directory.
     const std::string cache_text = cache.generic_string();

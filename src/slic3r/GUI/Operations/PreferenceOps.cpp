@@ -579,7 +579,8 @@ std::vector<Preference> build_table()
     Preference& update_channel = t.choice("update_channel", L("Update channel"),
                                           {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
                                           {L("Choose which releases Orca Slicer offers as updates.")});
-    update_channel.shown       = not_in_store_package;
+    // Lynx: the channels are OrcaSlicer's releases, which LynxSlicer never installs (GUI_App::check_new_version_sf).
+    update_channel.shown       = [] { return false; };
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     update_channel.refused = L(
         "%1%: changing the update channel checks for updates; an update already downloaded is ignored and removed later.");

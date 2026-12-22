@@ -107,7 +107,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 | `app_log` | The last lines of the app's log (50 by default), in whole entries, from a level up | `lines`, `level` |
 | `undo`, `redo` | Take back the last change of a history, or put it back, as Edit > Undo and Redo do | `history`: project, design |
 | `app_open_web_page` | Open one of the app's web pages in the default browser | `page`: wiki, youtube, plugin_hub |
-| `app_check_for_updates` | Check for a newer OrcaSlicer |  |
+| `app_check_for_updates` | Open the LynxSlicer releases page in the browser |  |
 | `app_show_config_folder` | Open the configuration folder in the file manager |  |
 | `app_benchmark_3d_scene` | Time the 3D views on a test model: it asks first, then replaces the project as New Project does |  |
 | `preferences_get` | The preferences the Preferences dialog shows, as it shows them, with each one's kind, choices or range | `keys`, `tab` |
@@ -679,7 +679,7 @@ These open a dialog or a gizmo whatever their arguments, and the caller answers 
 | `project_import`, `part_add` and `part_replace` with a path | the loader's questions: a STEP file's mesh options, the AMF and CAD 3MF options, the names clean-up, inches or metres, one object of several parts | the call replies `blocked_by_dialog` where the loader asks, and `dialog_answer` answers it; no file dialog opens |
 | `print_start`, `printer_send` | the dialog of the Print button's action of that name for the selected printer (see The printing commands' dialogs) | its fields with `widget_list` and `widget_set_value`, its buttons with `dialog_answer`; in a print host's upload dialog, the file name, then Upload or Upload and Print, after which the plate is sliced if needed and uploaded in the background (`app_state.uploads`) |
 | `app_benchmark_3d_scene` | Start or Cancel, then New Project's unsaved changes question | `dialog_answer` |
-| `preset_migrate_filaments`, `app_check_for_updates` | the migration's dialog; the answer to the check | `dialog_answer` |
+| `preset_migrate_filaments` | the migration's dialog | `dialog_answer` |
 | `object_add_text`, `object_add_svg` | none: the Text or SVG gizmo opens on the new part | the gizmo, through `widget_list` and the input commands |
 | `project_export {publish: true}` | the Publish Settings dialog and, after OK, its save dialog unless `path` names the file | its rows with `widget_set_value` on the part named by the setting key (`{"part": "ironing_type"}`); OK and Close with `dialog_answer`; the reply names the path written, and a dialog closed without OK writes nothing |
 

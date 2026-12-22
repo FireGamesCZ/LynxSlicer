@@ -373,6 +373,10 @@ namespace GUI {
 class MainFrame;
 
 namespace {
+// Lynx: off, because the update service and the releases behind it are OrcaSlicer's: installing one would replace
+// LynxSlicer with OrcaSlicer.
+constexpr bool offer_orca_releases = false;
+
 // Copies the updater helper into its cache; defined with the updater below. Declared
 // here so on_init can start it on a worker thread.
 std::string extract_updater_helper();
@@ -3638,7 +3642,7 @@ bool GUI_App::on_init_inner()
         // The first extraction after an update copies the helper and the libraries it
         // imports. None of that needs the UI thread, so do it while the window is coming
         // up; the update paths take the result. Later starts find the copy in place.
-        try {
+        if (offer_orca_releases) try {
             // The paths are captured: the cache directory globals are set again later
             // on the UI thread, and the worker must not read them while that happens.
             const std::string updater_exe   = app_exe_path();
@@ -6701,6 +6705,13 @@ void maybe_attach_updater_signature(Http& http, const std::string& canonical_que
 
 void GUI_App::check_new_version_sf(int by_user)
 {
+    // Lynx: nothing is checked or downloaded; a check the user asks for opens our releases.
+    if (!offer_orca_releases) {
+        if (by_user != 0)
+            wxLaunchDefaultBrowser("https://github.com/FireGamesCZ/LynxSlicer/releases");
+        return;
+    }
+
 #ifdef __APPLE__
     // Sparkle runs the check and the install on macOS. The automatic call only schedules
     // its checks; Help > Check for Updates and a channel change check now.

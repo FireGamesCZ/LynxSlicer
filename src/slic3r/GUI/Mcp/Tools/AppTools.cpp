@@ -647,12 +647,12 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
     // The browser it opens reaches the network.
     web_page.open_world = true;
     catalog.add(std::move(web_page));
-    const std::string updates = "Check for a newer OrcaSlicer.";
+    const std::string updates = "Open the LynxSlicer releases page in the browser.";
     NativeCommand check_updates = menu_command("app_check_for_updates", L("Check for Updates"), updates, object_schema({}),
                                               json::array({action("help_check_updates", L("Check for Updates"), L("Help"), "refresh",
                                                                   json::object(), updates)}),
                                               [](const json&) { return MenuItems::check_for_updates(); });
-    // It asks the update server.
+    // The browser it opens reaches the network.
     check_updates.open_world = true;
     catalog.add(std::move(check_updates));
     const std::string folder = "Open the configuration folder in the file manager.";

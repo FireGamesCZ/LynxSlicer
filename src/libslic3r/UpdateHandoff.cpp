@@ -26,6 +26,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Utils.hpp"
+#include "libslic3r_version.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -100,21 +101,21 @@ std::string os_cache_root()
     // nowide: a profile path such as C:\Users\José\AppData is not representable in the
     // ANSI bytes std::getenv returns, and every path the updater handles is UTF-8.
     if (const char* local = boost::nowide::getenv("LOCALAPPDATA"); local != nullptr && local[0] != '\0')
-        return (fs::path(local) / "OrcaSlicer" / "updater").string();
+        return (fs::path(local) / SLIC3R_APP_KEY / "updater").string();
 #elif defined __APPLE__
     if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0')
-        return (fs::path(home) / "Library" / "Caches" / "OrcaSlicer" / "updater").string();
+        return (fs::path(home) / "Library" / "Caches" / SLIC3R_APP_KEY / "updater").string();
 #else
     if (const char* cache = std::getenv("XDG_CACHE_HOME"); cache != nullptr && cache[0] != '\0')
-        return (fs::path(cache) / "OrcaSlicer" / "updater").string();
+        return (fs::path(cache) / SLIC3R_APP_KEY / "updater").string();
     if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0')
-        return (fs::path(home) / ".cache" / "OrcaSlicer" / "updater").string();
+        return (fs::path(home) / ".cache" / SLIC3R_APP_KEY / "updater").string();
 #endif
     boost::system::error_code ec;
     const fs::path          temp = fs::temp_directory_path(ec);
     if (!ec)
-        return (temp / "OrcaSlicer" / "updater").string();
-    return "OrcaSlicer-updater";
+        return (temp / SLIC3R_APP_KEY / "updater").string();
+    return SLIC3R_APP_KEY "-updater";
 }
 
 std::string cache_root()

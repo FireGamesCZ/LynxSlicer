@@ -534,7 +534,7 @@
    "actions": [
     {
      "args": {},
-     "description": "Check for a newer OrcaSlicer.",
+     "description": "Open the LynxSlicer releases page in the browser.",
      "group": "Help",
      "icon": "refresh",
      "key": "help_check_updates",
@@ -542,7 +542,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Check for a newer OrcaSlicer.",
+   "description": "Open the LynxSlicer releases page in the browser.",
    "destructive": false,
    "group": "The app",
    "guard": "mutate",

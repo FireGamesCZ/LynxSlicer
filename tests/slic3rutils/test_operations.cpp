@@ -2175,7 +2175,7 @@ const std::map<std::string, const char*> kExceptions = {
     {"preset_export", kOneEntryPoint},
     {"plugin_install_local", kOneEntryPoint},
     {"preset_migrate_filaments", "it runs its menu item's function, which asks before it migrates the legacy user filament presets"},
-    {"app_check_for_updates", "it runs its menu item's function, which asks the update server and shows its answer"},
+    {"app_check_for_updates", "it runs its menu item's function, which opens the releases page in the browser"},
     {"app_benchmark_3d_scene", "it runs its menu item's function, which times the 3D views on a test model in place of the project"},
     {"window_save_screenshot", "it runs its menu item's function, which saves a picture of the main window where recordings go"},
 };

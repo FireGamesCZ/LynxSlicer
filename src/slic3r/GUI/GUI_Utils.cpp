@@ -16,6 +16,7 @@
 #include <boost/log/trivial.hpp>
 #include <stdlib.h>
 #include "libslic3r/Utils.hpp"
+#include "libslic3r_version.h"
 #if defined(__linux__)
 #include <linux/limits.h>
 #endif
@@ -408,7 +409,7 @@ std::string update_cache_dir()
     // so it belongs in the OS cache directory rather than in the data directory.
     const wxString          base = wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Cache);
     boost::filesystem::path dir(base.ToUTF8().data());
-    dir /= "OrcaSlicer";
+    dir /= SLIC3R_APP_KEY; // Lynx: not OrcaSlicer's cache
     dir /= "updater";
     return dir.string();
 }
