@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-22.
 
 ## Where things stand
 
@@ -31,7 +31,7 @@ Last updated: 2026-12-18.
 | Layout: Print settings tab (TabPrint) and a process preset row under the sidebar's Process header; the sidebar keeps only per-object settings (no Global/Objects switch); option jumps go to the object page only when aimed at an object (`ParamsPanel::objects_intent`, reset after each jump); double-click on the empty canvas opens Print settings | done, reviewed (4 rounds) | headless run 2026-12-16: tabs switch, sidebar shows the row and the object list, idle CPU 0 %; search/jump routing and the edit button checked by reading only |
 | Layout: Filaments and Printers as top-level tabs in `LynxSettingsTabs`; `ParamsDialog` no longer created (files kept identical to upstream) | done, reviewed (4 rounds) | `[LynxLayout]` unit tests; headless run 2026-12-15: tabs switch, leaving Filaments with unsafe temperature pairs warns and Back keeps the tab. Leave/enter hooks were dead before this (Plater's PAGE_CHANGING handler swallowed the event); fixed by binding after the Plater |
 | Filament calibration wizard (Calibration menu; guided steps, Orca's tests, results into the filament preset, test settings restored) | done, reviewed (4 steps, 4–6 rounds each) | `[FilamentCalibration]` unit tests; GUI **not opened yet** (the MCP harness cannot reach the main menu) |
-| Upstream sync | merged upstream `23ae328e75` (9 commits) on 2026-12-15; `4d70f35586` (10 commits) and `db8237ecc7` (15) on 2026-12-14; before that `44305b1178`, `f11840579d` | app rebuilt on each side before the merge; Python and C++ tests not rerun after the merge |
+| Upstream sync | merged upstream `098cfccad8` (80 commits) on 2026-12-22, all C++ and Python tests rerun and passing, OrcaSlicer's new in-app updater switched off (`offer_orca_releases`, docs/HLSD/updater.md); `23ae328e75` (9 commits) on 2026-12-15; `4d70f35586` (10 commits) and `db8237ecc7` (15) on 2026-12-14; before that `44305b1178`, `f11840579d` | app rebuilt on each side before the merge; Python and C++ tests not rerun after the merge |
 
 ## Commits on `lynx` (on top of upstream `3538f239c2`)
 
@@ -282,8 +282,9 @@ Not done yet:
   (MK3 id changes); a late end with no job id ends the printer's only running job, with an id only that job.
   One spool holder per PrusaLink printer (`ext`); MMU3 and XL tools are not modelled. Credentials are stored in
   `spools.sqlite3` in the plug-in's storage: the host has no secret store, and every plug-in can read the data
-  folder. Not done: a real Prusa printer; the page does not refresh a printer's live state by itself (it shows the
-  last poll when the printer list is loaded); the printer editor not clicked through in the app.
+  folder. The page follows a printer's live state: `watch.Listeners(changed=)` -> `call_after` ->
+  `ui_api.live_push`, only when it changes (whole percent), updating just that row's text. Not done: a real Prusa
+  printer; the printer editor and the live push not tried in the app.
 - Multi-account Bambu (see the handoff above).
 - macOS packaging rule for the plug-in is written but untested.
 
@@ -292,6 +293,9 @@ upstream (Add Mixed Filament, `MixedFilamentDialog.cpp`; measured recipes in
 `resources/filament_mixing/standard_color_recipes.json`, 2-3 components, 5 % steps, min 20 %).
 First print a swatch plate from the existing recipes; then maybe 4-component mixes (dialog caps at
 3, slicing looks generic, unverified) and a swatch-photo calibration for the owner's spools.
+
+Before publishing a Windows installer: `packaging/windows/orca-slicer.nsi` uses OrcaSlicer's name and registry
+key and removes the install recorded there, so it would replace a user's OrcaSlicer. Rename both first.
 
 Decisions waiting for the owner:
 - Default branch of the fork: `main` (plain OrcaSlicer) or `lynx`.
