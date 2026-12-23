@@ -308,6 +308,42 @@ TEST_CASE("Layer cooling slowdown reaches the minimum layer time with accelerati
     }
 }
 
+TEST_CASE("Layer cooling slowdown reaches the minimum layer time with arc fitting", "[Cooling][Regression]")
+{
+    constexpr double minimum_layer_time = 40.;
+    const bool   relative_e = GENERATE(false, true);
+    const char  *flavor     = GENERATE("marlin", "marlin2", "klipper");
+    CAPTURE(relative_e, flavor);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_arc_fitting",            "enabled" },
+        // High enough that the defaults print at their own speeds.
+        { "filament_max_volumetric_speed", 100 },
+        { "gcode_flavor",                  flavor },
+        { "initial_layer_print_height",    0.3 },
+        { "layer_height",                  0.3 },
+        { "slow_down_for_layer_cooling",   false },
+        { "slow_down_layer_time",          minimum_layer_time },
+        { "slow_down_min_speed",           1 },
+        { "use_relative_e_distances",      relative_e },
+    });
+    const TriangleMesh cylinder = make_cylinder(10., 3., 2. * PI / 180.);
+    const std::vector<EstimatedLayer> unslowed = estimated_layers(cylinder, config);
+    config.set_deserialize_strict({ { "slow_down_for_layer_cooling", true } });
+    std::string text;
+    const std::vector<EstimatedLayer> layers = estimated_layers(cylinder, config, &text);
+    REQUIRE(text.find("\nG3 ") != std::string::npos);
+    REQUIRE(layers.size() > 8);
+    REQUIRE(unslowed.size() == layers.size());
+    // Layer 0 holds the start G-code, and the last layer the end G-code.
+    for (size_t i = 1; i + 1 < layers.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(unslowed[i].time < 0.9 * minimum_layer_time);
+        CHECK(layers[i].time > 0.99 * minimum_layer_time);
+        CHECK(layers[i].time < 1.03 * minimum_layer_time);
+    }
+}
+
 TEST_CASE("Fan speed follows the layer time with acceleration", "[Cooling]")
 {
     constexpr double full_fan_time    = 2.;
@@ -798,10 +834,11 @@ struct LayerExtrusion
     int    filament;
 };
 
-// The walls of cubes, one per filament, told apart by their distance from the cube's outer wall.
+// The walls of cubes, or of upright cylinders if round, one per filament, told apart by their distance from the outer wall.
 static std::vector<std::vector<LayerExtrusion>> layer_extrusions(const std::vector<TriangleMesh> &meshes, const DynamicPrintConfig &config,
                                                                  std::vector<double> *times = nullptr, std::string *text = nullptr,
-                                                                 const std::vector<std::vector<ConfigBase::SetDeserializeItem>> *overrides = nullptr)
+                                                                 const std::vector<std::vector<ConfigBase::SetDeserializeItem>> *overrides = nullptr,
+                                                                 bool round = false)
 {
     Print print;
     Model model;
@@ -833,7 +870,8 @@ static std::vector<std::vector<LayerExtrusion>> layer_extrusions(const std::vect
         if (is_perimeter(to.extrusion_role)) {
             const BoundingBoxf &outline = outlines[{ to.layer_id, to.extruder_id }];
             const Vec2d middle = 0.5 * (from.position + to.position).head<2>().cast<double>();
-            const double nearest = std::min((middle - outline.min).minCoeff(), (outline.max - middle).minCoeff());
+            const double nearest = round ? 0.5 * outline.size().x() - (middle - outline.center()).norm() :
+                                           std::min((middle - outline.min).minCoeff(), (outline.max - middle).minCoeff());
             // Walls are about 0.42 mm apart.
             wall = to.extrusion_role == erExternalPerimeter ? 0 : int(std::lround(nearest / 0.42));
         }
@@ -948,22 +986,19 @@ TEST_CASE("Slowed extrusions return to their speed at the transition distance be
     DynamicPrintConfig config = consistent_surface_config(minimum_layer_time);
     config.set_deserialize_strict({ { "enable_arc_fitting", arcs ? "enabled" : "disabled" }, { "use_relative_e_distances", relative_e } });
     std::string text_without;
-    const auto without = layer_extrusions({ object }, config, nullptr, &text_without);
+    const auto without = layer_extrusions({ object }, config, nullptr, &text_without, nullptr, arcs);
     config.set_deserialize_strict({ { "cooling_perimeter_transition_distance", transition } });
     std::vector<double> times;
     std::string         text;
-    const auto layers = layer_extrusions({ object }, config, &times, &text);
+    const auto layers = layer_extrusions({ object }, config, &times, &text, nullptr, arcs);
     if (arcs)
         REQUIRE(text.find("\nG3 ") != std::string::npos);
     REQUIRE(layers.size() == without.size());
 
     for (size_t i = 1; i + 1 < layers.size(); ++i) {
         CAPTURE(i);
-        // With arcs, layers stay shorter than their minimum time, whatever the slowdown logic.
-        if (!arcs) {
-            CHECK(times[i] > 0.99 * minimum_layer_time);
-            CHECK(times[i] < 1.03 * minimum_layer_time);
-        }
+        CHECK(times[i] > 0.99 * minimum_layer_time);
+        CHECK(times[i] < 1.03 * minimum_layer_time);
         // The lengths at the extrusions' own speeds that lead to the first inner wall and to the end of the layer.
         const auto length_at = [&layer = layers[i]](size_t end, double speed) {
             double length = 0.;
@@ -974,10 +1009,9 @@ TEST_CASE("Slowed extrusions return to their speed at the transition distance be
         const size_t first_kept = std::find_if(layers[i].begin(), layers[i].end(), [](const LayerExtrusion &e) { return e.wall == 0; }) - layers[i].begin();
         REQUIRE(first_kept < layers[i].size());
         CHECK_THAT(length_at(layers[i].size(), other_speed), Catch::Matchers::WithinAbs(transition, 0.15));
-        if (!arcs) {
-            const size_t inner = std::find_if(layers[i].begin(), layers[i].end(), [](const LayerExtrusion &e) { return e.wall == 1; }) - layers[i].begin();
-            CHECK_THAT(length_at(inner, kept_inner_speed), Catch::Matchers::WithinAbs(transition, 0.6));
-        }
+        const size_t inner = std::find_if(layers[i].begin(), layers[i].end(), [](const LayerExtrusion &e) { return e.wall == 1; }) - layers[i].begin();
+        REQUIRE(inner < layers[i].size());
+        CHECK_THAT(length_at(inner, kept_inner_speed), Catch::Matchers::WithinAbs(transition, 0.6));
         // Cutting a move changes neither the path nor, below, what is extruded.
         double length = 0., length_without = 0.;
         for (const LayerExtrusion &extrusion : layers[i]) length += extrusion.length;

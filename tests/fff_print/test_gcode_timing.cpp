@@ -751,6 +751,36 @@ TEST_CASE("A Bambu Lab arc is timed as one smooth move rather than as jerk-limit
     REQUIRE(time_after_lead_in(10.0, 60.0, 90.0, half_circle(10.0, 60.0, radius, 9000.0), false, jerk) > 1.5 * straight);
 }
 
+TEST_CASE("A G92 changes neither the path nor the time of an arc", "[GCodeTiming][Regression]")
+{
+    // The cooling times each layer from a G92 with the current position, so arcs displaced by it seemed to take
+    // several times as long, and short layers were not slowed down.
+    const GCodeFlavor flavor = GENERATE(gcfMarlinLegacy, gcfMarlinFirmware, gcfKlipper);
+    const bool        is_bbl = flavor == gcfMarlinLegacy && GENERATE(false, true);
+    CAPTURE(int(flavor), is_bbl);
+    // Two half circles from X110 Y60 Z0.2. A G92 either keeps that position or has the same moves written from X10 Y20 Z5.
+    const auto moves = [&](bool shifted, double& time) {
+        const std::string gcode = std::string("M83\nG1 X110 Y60 Z0.2 F9000\n") +
+                                  (shifted ? "G92 X10 Y20 Z5\n" + half_circle(10., 20., 5., 3000.) + half_circle(20., 20., 5., 3000.) :
+                                              "G92 X110 Y60 Z0.2\n" + half_circle(110., 60., 5., 3000.) + half_circle(120., 60., 5., 3000.));
+        GCodeProcessor proc;
+        run_processor(proc, make_junction_config(flavor, 10., 0.), gcode.c_str(), is_bbl);
+        time = proc.get_time(PrintEstimatedStatistics::ETimeMode::Normal);
+        return proc.get_result().moves;
+    };
+    double     expected_time = 0., time = 0.;
+    const auto expected = moves(false, expected_time);
+    const auto shifted  = moves(true, time);
+    REQUIRE(expected_time > 0.);
+    CHECK_THAT(time, WithinRel(expected_time, 0.01));
+    REQUIRE(shifted.size() == expected.size());
+    REQUIRE(expected.size() > 10);
+    float largest_offset = 0.f;
+    for (size_t i = 0; i < expected.size(); ++i)
+        largest_offset = std::max(largest_offset, (shifted[i].position - expected[i].position).norm());
+    CHECK(largest_offset < 0.001f);
+}
+
 TEST_CASE("A Bambu Lab arc is limited by its own radius however it is entered", "[GCodeTiming][Regression]")
 {
     // A 5mm radius limits the arc to sqrt(1000 * 5) = 70.7mm/s. Entered at a 25 degree corner, it takes as long
