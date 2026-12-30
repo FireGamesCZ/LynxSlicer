@@ -1,4 +1,5 @@
 #include "SendToPrinter.hpp"
+#include "slic3r/Utils/LynxBambuAccounts.hpp" // LynxSlicer
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -1739,6 +1740,17 @@ void SendToPrinterDialog::GetConnection()
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : remote_proto is not support";
     if (obj && obj->is_camera_busy_off())
     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : camera is busy";
+
+    // LynxSlicer: no file goes to an extra account's printer; the tunnel does not pass the printer agent.
+    if (obj && LynxBambuAccounts::instance().owns(obj->get_dev_id())) {
+        if (m_url_timer && m_url_timer->IsRunning())
+            m_url_timer->Stop();
+        m_tcp_try_connect = m_tutk_try_connect = false;
+        m_ftp_try_connect   = true;
+        m_connection_status = ConnectionStatus::CONNECTION_FAILED;
+        show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
+        return;
+    }
 
     NetworkAgent* agent = wxGetApp().getAgent();
 

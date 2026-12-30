@@ -5118,8 +5118,6 @@ void MachineObject::free_slice_info()
 
 void MachineObject::update_slice_info(std::string project_id, std::string profile_id, std::string subtask_id, int plate_idx)
 {
-    if (LynxBambuAccounts::instance().owns(dev_id)) // LynxSlicer: its tasks are not the main account's
-        return;
     if (!m_agent) return;
 
     if (project_id_ != project_id || profile_id_ != profile_id || slice_info == nullptr || subtask_id_ != subtask_id) {
@@ -5155,8 +5153,9 @@ void MachineObject::update_slice_info(std::string project_id, std::string profil
                 std::string subtask_json;
                 unsigned http_code = 0;
                 std::string http_body;
+                // LynxSlicer: a task belongs to the printer's account
                 if (m_agent->get_subtask_info(subtask_id, &subtask_json, &http_code, &http_body,
-                                              Slic3r::GUI::wxGetApp().get_printer_cloud_provider()) == 0) {
+                                              LynxBambuAccounts::instance().provider_of(dev_id, Slic3r::GUI::wxGetApp().get_printer_cloud_provider())) == 0) {
                     try {
                         if (!subtask_json.empty()) {
 

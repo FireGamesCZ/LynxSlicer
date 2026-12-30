@@ -296,8 +296,12 @@ rejected; Handy device sharing not available):
 - Next: design. Orca's side is still one agent (`BBLNetworkPlugin` singleton); one library copy and one agent per
   account, calls routed by the printer's id. Fragile across plug-in updates. Never patch the closed plugin.
 - Step 1b (read-only extra accounts, `LynxBambu*` in `src/slic3r/Utils/`; plan in
-  `docs/superpowers/multi-account-plan.md`): built, unit tests pass against a fake plug-in. Never run in the app
-  or with a real account; the plan's by-hand check is next.
+  `docs/superpowers/multi-account-plan.md`): done; the owner sees both real printers in the app (2026-12-30).
+- Step 2 (control and camera): commands, device certificate, camera and file URLs, error snapshots, rename and task
+  lookup go through the printer's own account; reviewed (2 rounds), tests pass against the fake plug-in, not yet tried
+  with the real one. Still refused for an extra's printer: anything that starts a print or sends a file (step 3),
+  unbind, model ratings (they would be sent as the main account). Known until step 3: the calibration wizard shows a
+  refused calibration print as running, and Send to Printer blames the network.
 
 Working rules learned this session: builds as `nice -n 19 ionice -c3 cmake --build build --config
 Release --target OrcaSlicer -- -j 8`, one at a time (a -j 12 + LTO build froze the desktop); GUI tests

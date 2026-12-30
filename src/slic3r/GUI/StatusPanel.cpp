@@ -4117,8 +4117,8 @@ void StatusPanel::update_model_info()
     };
 
 
-    // LynxSlicer: an extra account's tasks are not looked up through the main account.
-    if (wxGetApp().getAgent() && obj && !LynxBambuAccounts::instance().owns(obj->get_dev_id())) {
+    // LynxSlicer: no model lookup for an extra's printer: a rating would be sent as the main account.
+    if (wxGetApp().getAgent() && obj && !LynxBambuAccounts::instance().cloud_refused(obj->get_dev_id())) {
         BBLSubTask* curr_task = obj->get_subtask();
         if (curr_task) {
             BBLModelTask* curr_model_task = obj->get_modeltask();

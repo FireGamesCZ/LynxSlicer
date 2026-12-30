@@ -1,6 +1,6 @@
 #pragma once
 
-// LynxSlicer: extra Bambu cloud accounts, read-only. Each folder data_dir/bambu_accounts/<n> that holds
+// LynxSlicer: extra Bambu cloud accounts, which cannot print, take files or bind yet. Each folder data_dir/bambu_accounts/<n> that holds
 // a plug-in login is one account with its own copy of the network plug-in.
 
 #include "BBLPrinterAgent.hpp"
@@ -100,6 +100,13 @@ public:
     // No cloud call of the primary's for it: an extra's printer, or one an extra lists that the app
     // uses over LAN only. The latter is not owned, so its LAN calls go to the primary as ever.
     bool cloud_refused(const std::string& dev_id) const;
+    // The cloud provider that answers for dev_id: "bbl#<n>" for an extra's printer, also when its account
+    // is stopped and has no agent; "bbl#0", which never has one, for a printer left to LAN; else fallback.
+    std::string provider_of(const std::string& dev_id, const std::string& fallback) const;
+    // fn, silent once the account behind an extra provider is stopped. Any other provider's stays as it is.
+    std::function<void(std::string)> guard_callback(const std::string& provider, std::function<void(std::string)> fn) const;
+    // An extra's printer got a new name: fetches that account's list again.
+    void renamed(const std::string& dev_id);
     // Whether an extra's last good list has it.
     bool listed(const std::string& dev_id) const;
     // The user connects to it over LAN: an extra's printer is handed to the primary's LAN calls.
@@ -160,7 +167,7 @@ private:
     std::shared_ptr<Account> start_account(int index, const std::string& folder, const BBLNetworkPlugin& primary, const Config& config);
     Callbacks                callbacks() const;
     void                     wire_server_connected(const std::shared_ptr<Account>& account, AppOnServerConnectedFn fn);
-    // force skips the rate limit, starts the retries over, and reruns a request in flight once if it fails.
+    // force skips the rate limit, starts the retries over, and reruns a request in flight once it is done.
     void                     refresh(const std::shared_ptr<Account>& account, bool force = false);
     void                     fetch_list(const std::shared_ptr<Account>& account);
     void                     follow(const std::shared_ptr<Account>& account);
@@ -195,7 +202,7 @@ private:
 };
 
 // The "bbl" printer agent: the primary's calls go as before, calls for an extra's printer go to that
-// account through the read-only gate or are refused.
+// account, or are refused when they start a print, use LAN or bind.
 class LynxBambuPrinterAgent final : public BBLPrinterAgent
 {
 public:

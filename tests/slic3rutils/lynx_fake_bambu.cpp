@@ -29,6 +29,7 @@ std::function<void(std::string, std::string)> g_message;
 std::function<void(std::string)>  g_printer_connected;
 std::function<void(std::string)>  g_subscribe_failure;
 std::function<std::string()>      g_country_code;
+std::function<void(std::string)>  g_camera_url;
 int                               g_agent;
 int                               g_list_requests;
 // Read when the library is loaded, so a copy loaded later can report another version than the first.
@@ -164,6 +165,22 @@ FAKE int bambu_network_get_user_print_info(void*, unsigned int* http_code, std::
     return 0;
 }
 
+// Calls that follow the printer to its account.
+FAKE void bambu_network_install_device_cert(void*, std::string dev_id, bool lan_only) { record("install_device_cert " + dev_id + (lan_only ? " lan" : "")); }
+FAKE int bambu_network_modify_printer_name(void*, std::string dev_id, std::string name) { return record("modify_printer_name " + dev_id + " " + name); }
+FAKE int bambu_network_get_camera_url(void*, std::string dev_id, std::function<void(std::string)> callback)
+{
+    record("get_camera_url " + dev_id);
+    callback("bambu:///" + dev_id);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_camera_url = callback;
+    return 0;
+}
+FAKE void lynx_fake_late_camera_url() { g_camera_url("late"); }
+FAKE int bambu_network_get_printer_firmware(void*, std::string dev_id, unsigned*, std::string*) { return record("get_printer_firmware " + dev_id); }
+FAKE int bambu_network_get_hms_snapshot(void*, std::string& dev_id, std::string& file, std::function<void(std::string, int)>) { return record("get_hms_snapshot " + dev_id + " " + file); }
+FAKE int bambu_network_get_subtask_info(void*, std::string id, std::string*, unsigned int*, std::string*) { return record("get_subtask_info " + id); }
+
 // The calls an extra account must never receive. Their arguments are not looked at, so the parameter
 // lists are left out; a call that gets through is still recorded.
 FAKE int bambu_network_start_print(void*) { return record("start_print"); }
@@ -174,7 +191,3 @@ FAKE int bambu_network_start_sdcard_print(void*) { return record("start_sdcard_p
 FAKE int bambu_network_connect_printer(void*) { return record("connect_printer"); }
 FAKE int bambu_network_bind(void*) { return record("bind"); }
 FAKE int bambu_network_unbind(void*, std::string) { return record("unbind"); }
-FAKE void bambu_network_install_device_cert(void*, std::string, bool) { record("install_device_cert"); }
-FAKE int bambu_network_modify_printer_name(void*, std::string, std::string) { return record("modify_printer_name"); }
-FAKE int bambu_network_get_camera_url(void*) { return record("get_camera_url"); }
-FAKE int bambu_network_get_hms_snapshot(void*) { return record("get_hms_snapshot"); }

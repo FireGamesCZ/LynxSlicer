@@ -88,21 +88,22 @@ inline std::map<int, std::vector<std::string>> split_by_owner(const std::vector<
     return split;
 }
 
-// The read-only gate: exactly one top-level object, asking for status. Everything else is refused.
-inline bool is_read_only_message(const std::string& message)
+// What an extra's printer may be sent: one JSON object holding commands, none of which starts a print.
+inline bool is_control_message(const std::string& message)
 {
     if (message.find('\0') != std::string::npos) // the plug-in might read only up to it
         return false;
     const auto json = nlohmann::json::parse(message, nullptr, false);
-    if (!json.is_object() || json.size() != 1)
+    if (!json.is_object() || json.empty())
         return false;
-    const auto it = json.begin();
-    if (!it.value().is_object() || !it.value().contains("command") || !it.value()["command"].is_string())
-        return false;
-    const std::string command = it.value()["command"].get<std::string>();
-    if (it.key() == "info")
-        return command == "get_version";
-    return it.key() == "pushing" && (command == "pushall" || command == "start" || command == "stop");
+    static const std::set<std::string> prints{"project_file", "gcode_file", "extrusion_cali", "flowrate_cali"};
+    for (const auto& part : json) {
+        if (!part.is_object() || !part.contains("command") || !part["command"].is_string())
+            return false;
+        if (prints.count(part["command"].get<std::string>()))
+            return false;
+    }
+    return true;
 }
 
 }} // namespace Slic3r::LynxBambu

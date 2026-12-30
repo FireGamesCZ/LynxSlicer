@@ -281,7 +281,30 @@ bool LynxBambuAccounts::lan_only(const std::string& dev_id) const
     return m_lan_only.count(dev_id) && !m_owners.count(dev_id);
 }
 
-bool LynxBambuAccounts::cloud_refused(const std::string& dev_id) const { return owns(dev_id) || lan_only(dev_id); }
+bool LynxBambuAccounts::cloud_refused(const std::string& dev_id) const { return !provider_of(dev_id, "").empty(); }
+
+std::string LynxBambuAccounts::provider_of(const std::string& dev_id, const std::string& fallback) const
+{
+    if (!m_has_owners)
+        return fallback;
+    std::lock_guard<std::mutex> lock(m_mutex); // one look at both, as a merge can move the printer
+    const int index = LynxBambu::owner_of(m_owners, dev_id);
+    return index || m_lan_only.count(dev_id) ? "bbl#" + std::to_string(index) : fallback;
+}
+
+std::function<void(std::string)> LynxBambuAccounts::guard_callback(const std::string& provider, std::function<void(std::string)> fn) const
+{
+    for (const auto& account : accounts())
+        if (account->cloud->get_id() == provider)
+            return guard_stopped(std::move(fn), account->link);
+    return fn;
+}
+
+void LynxBambuAccounts::renamed(const std::string& dev_id)
+{
+    if (const auto extra = account(owner(dev_id)))
+        refresh(extra, true);
+}
 
 std::vector<std::pair<std::shared_ptr<LynxBambuAccounts::Account>, std::vector<std::string>>> LynxBambuAccounts::take_lan_printers()
 {
@@ -506,9 +529,11 @@ void LynxBambuAccounts::fetch_list(const std::shared_ptr<Account>& account)
     }
 
     bool changed = false;
+    bool again   = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         finish();
+        again             = std::exchange(account->again, false);
         account->failures = 0;
         changed           = account->list.empty() || printers != account->printers;
         account->list     = std::move(body);
@@ -522,6 +547,8 @@ void LynxBambuAccounts::fetch_list(const std::shared_ptr<Account>& account)
         if (fns.queue && fns.list_changed)
             fns.queue(fns.list_changed);
     }
+    if (again) // the answer may be older than what the forced refresh was for
+        refresh(account, true);
 }
 
 std::string LynxBambuAccounts::merge(const std::string& primary_body)
@@ -785,7 +812,7 @@ int LynxBambuPrinterAgent::send_message(std::string dev_id, std::string json_str
         return REFUSED;
     if (!index)
         return BBLPrinterAgent::send_message(std::move(dev_id), std::move(json_str), qos, flag);
-    if (!LynxBambu::is_read_only_message(json_str))
+    if (!LynxBambu::is_control_message(json_str))
         return REFUSED;
     const auto account = m_accounts.account(index);
     return account ? account->printer->send_message(std::move(dev_id), std::move(json_str), qos, flag) : REFUSED;
@@ -803,8 +830,11 @@ int LynxBambuPrinterAgent::connect_printer(const PrinterConnectionParams& params
 
 void LynxBambuPrinterAgent::install_device_cert(std::string dev_id, bool lan_only)
 {
-    if (!m_accounts.owns(dev_id))
+    const int index = m_accounts.owner(dev_id);
+    if (!index)
         BBLPrinterAgent::install_device_cert(std::move(dev_id), lan_only);
+    else if (const auto account = m_accounts.account(index); account && !lan_only)
+        account->printer->install_device_cert(std::move(dev_id), false);
 }
 
 int LynxBambuPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn)
@@ -821,7 +851,13 @@ int LynxBambuPrinterAgent::unbind(std::string dev_id)
 
 int LynxBambuPrinterAgent::get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback)
 {
-    return m_accounts.cloud_refused(dev_id) ? REFUSED : BBLPrinterAgent::get_hms_snapshot(std::move(dev_id), std::move(file_name), std::move(callback));
+    const int index = m_accounts.owner(dev_id);
+    if (!index)
+        return m_accounts.cloud_refused(dev_id) ? REFUSED :
+                                                  BBLPrinterAgent::get_hms_snapshot(std::move(dev_id), std::move(file_name), std::move(callback));
+    const auto account = m_accounts.account(index);
+    return account ? account->printer->get_hms_snapshot(std::move(dev_id), std::move(file_name), guard_stopped(std::move(callback), account->link)) :
+                     REFUSED;
 }
 
 std::string LynxBambuPrinterAgent::get_user_selected_machine()

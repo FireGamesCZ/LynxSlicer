@@ -87,19 +87,22 @@ TEST_CASE("A subscribe list is split by owner", "[LynxBambu]")
     CHECK(split.at(1) == Ids{"B1"});
 }
 
-TEST_CASE("Only pushing and info messages pass the read-only gate", "[LynxBambu]")
+TEST_CASE("Commands pass the gate to an extra's printer, anything that starts a print does not", "[LynxBambu]")
 {
-    CHECK(LynxBambu::is_read_only_message(R"({"pushing":{"command":"pushall"}})"));
-    CHECK(LynxBambu::is_read_only_message(R"({"info":{"command":"get_version"}})"));
-    CHECK(LynxBambu::is_read_only_message(R"({"pushing":{"command":"start","sequence_id":"1"}})"));
-    CHECK(LynxBambu::is_read_only_message(R"({"pushing":{"command":"stop"}})"));
-    CHECK_FALSE(LynxBambu::is_read_only_message(std::string(R"({"info":{"command":"get_version"}})") + '\0'));
-    const char* refused = GENERATE(R"({"info":{"command":"upgrade"}})", R"({"pushing":{"command":"print"}})",
-                                   R"({"pushing":{"command":1}})", R"({"pushing":{}})", R"({"info":{}})", R"({"print":{"command":"stop"}})", R"({"system":{"command":"get_access_code"}})",
-                                   R"({"pushing":{},"print":{}})", R"({"pushing":{},"info":{}})", R"({"pushing":"x"})",
-                                   R"([{"pushing":{}}])", R"({})", R"({"pushing":{}} {"print":{}})", "not json", "");
+    const char* passed = GENERATE(R"({"pushing":{"command":"pushall"}})", R"({"info":{"command":"get_version"}})",
+                                  R"({"system":{"command":"ledctrl","led_node":"chamber_light"}})", R"({"print":{"command":"stop"}})",
+                                  R"({"print":{"command":"gcode_line","param":"G28 \n"}})", R"({"print":{"command":"extrusion_cali_get"}})");
+    CAPTURE(passed);
+    CHECK(LynxBambu::is_control_message(passed));
+    CHECK_FALSE(LynxBambu::is_control_message(std::string(passed) + '\0'));
+
+    const char* refused = GENERATE(R"({"print":{"command":"project_file"}})", R"({"print":{"command":"gcode_file"}})",
+                                   R"({"print":{"command":"extrusion_cali"}})", R"({"print":{"command":"flowrate_cali"}})",
+                                   R"({"pushing":{"command":"pushall"},"print":{"command":"project_file"}})",
+                                   R"({"print":{"command":1}})", R"({"print":{}})", R"({"print":"x"})", R"([{"print":{"command":"stop"}}])",
+                                   R"({})", R"({"info":{"command":"get_version"}} {"print":{}})", "not json", "");
     CAPTURE(refused);
-    CHECK_FALSE(LynxBambu::is_read_only_message(refused));
+    CHECK_FALSE(LynxBambu::is_control_message(refused));
 }
 
 namespace {
@@ -241,7 +244,7 @@ TEST_CASE("Without an account folder nothing is loaded or created", "[LynxBambu]
     CHECK(calls(*setup.primary) == Ids{R"(send_message A1 {"print":{}})", "select A1", "add_subscribe A1"});
 }
 
-TEST_CASE("Calls are routed by the printer's account and the read-only gate holds", "[LynxBambu]")
+TEST_CASE("Calls are routed by the printer's account and nothing prints on an extra", "[LynxBambu]")
 {
     FakeSetup setup;
     setup.set_list(setup.dir / "primary", {"A1"});
@@ -292,8 +295,19 @@ TEST_CASE("Calls are routed by the printer's account and the read-only gate hold
 
     clear_calls(*setup.primary);
     clear_calls(b);
+    CHECK(router.send_message("B1", R"({"print":{"command":"stop"}})", 0, 0) == 0);
+    router.install_device_cert("B1", false);
+    router.install_device_cert("A1", false);
+    CHECK(router.get_hms_snapshot("B1", "file", nullptr) == 0);
+    CHECK(router.get_hms_snapshot("A1", "file", nullptr) == 0);
+    CHECK(calls(b) == Ids{R"(send_message B1 {"print":{"command":"stop"}})", "install_device_cert B1", "get_hms_snapshot B1 file"});
+    CHECK(calls(*setup.primary) == Ids{"install_device_cert A1", "get_hms_snapshot A1 file"});
+    CHECK(calls(c).empty());
+
+    clear_calls(*setup.primary);
+    clear_calls(b);
     const auto refuse_all = [&] {
-        CHECK(router.send_message("B1", R"({"print":{"command":"stop"}})", 0, 0) != 0);
+        CHECK(router.send_message("B1", R"({"print":{"command":"project_file"}})", 0, 0) != 0);
         CHECK(router.send_message_to_printer("B1", R"({"pushing":{}})", 0, 0) != 0);
         PrinterConnectionParams lan{};
         lan.dev_id = "B1";
@@ -305,8 +319,7 @@ TEST_CASE("Calls are routed by the printer's account and the read-only gate hold
         CHECK(router.start_sdcard_print(params_for("B1"), nullptr, nullptr) != 0);
         CHECK(router.bind("ip", "B1", "model", "sec", "tz", false, nullptr) != 0);
         CHECK(router.unbind("B1") != 0);
-        CHECK(router.get_hms_snapshot("B1", "file", nullptr) != 0);
-        router.install_device_cert("B1", false);
+        router.install_device_cert("B1", true);
     };
     refuse_all();
     CHECK(calls(*setup.primary).empty());
@@ -330,15 +343,17 @@ TEST_CASE("Calls are routed by the printer's account and the read-only gate hold
     two.reset();
     accounts.stop();
     clear_calls(*setup.primary);
-    CHECK(router.send_message("B1", R"({"pushing":{}})", 0, 0) != 0);
+    CHECK(router.send_message("B1", R"({"print":{"command":"stop"}})", 0, 0) != 0);
+    CHECK(router.get_hms_snapshot("B1", "file", nullptr) != 0);
+    router.install_device_cert("B1", false);
     CHECK(router.start_print(params_for("B1"), nullptr, nullptr, nullptr) != 0);
     CHECK(calls(*setup.primary).empty());
 }
 
-TEST_CASE("The network agent keeps camera, rename and login state away from an extra's printer", "[LynxBambu]")
+TEST_CASE("The network agent asks an extra's own account for camera, rename and tasks", "[LynxBambu]")
 {
     FakeSetup setup;
-    setup.add_account(1, {"NetB1"});
+    setup.add_account(1, {"NetB1", "NetB2"});
     // The only test that uses the singleton; NetworkAgent knows no other instance.
     auto& accounts = LynxBambuAccounts::instance();
     struct Stop { ~Stop() { LynxBambuAccounts::instance().stop(); } } stop_guard; // also when a check fails
@@ -353,22 +368,70 @@ TEST_CASE("The network agent keeps camera, rename and login state away from an e
     int result = -1;
     REQUIRE(wait_for([&] {
         result = agent.get_user_print_info(&http_code, &body, BBL_CLOUD_PROVIDER);
-        return ids_of(body) == Ids{"NetA1", "NetB1"};
+        return ids_of(body) == Ids{"NetA1", "NetB1", "NetB2"};
     }));
     CHECK(result == 0);
+    // The extra's own Bambu agent has no signaling channel; the primary's one here has.
     CHECK(agent.create_camera_signaling_channel("NetB1", BBL_CLOUD_PROVIDER) == nullptr);
     CHECK(agent.create_camera_signaling_channel("NetA1", BBL_CLOUD_PROVIDER) != nullptr);
     CHECK(agent.get_cloud_agent("bbl#1") != nullptr);
+    auto extra = accounts.account(1);
+    REQUIRE(extra);
+    BBLNetworkPlugin& b = *extra->plugin;
     clear_calls(*setup.primary);
+    clear_calls(b);
 
-    std::string url = "unset";
-    CHECK(agent.get_camera_url("NetB1|1.0|x", [&url](std::string u) { url = u; }, BBL_CLOUD_PROVIDER) != 0);
-    CHECK(url.empty());
-    CHECK(agent.modify_printer_name("NetB1", "name", BBL_CLOUD_PROVIDER) != 0);
+    std::string url;
+    const auto  keep_url = [&url](std::string u) { url = std::move(u); };
+    CHECK(agent.get_camera_url("NetB1|1.0|x", keep_url, BBL_CLOUD_PROVIDER) == 0);
+    CHECK(url == "bambu:///NetB1|1.0|x");
+    const auto requests = reinterpret_cast<int (*)()>(b.get_function("lynx_fake_list_requests"));
+    REQUIRE(wait_for([&] { return extra.use_count() == 2; })); // no refresh in flight
+    const int before = requests();
+    CHECK(agent.modify_printer_name("NetB1", "name", BBL_CLOUD_PROVIDER) == 0);
+    CHECK(wait_for([&] { return requests() > before; }));
+    CHECK(accounts.provider_of("NetB1", BBL_CLOUD_PROVIDER) == "bbl#1");
+    CHECK(accounts.provider_of("NetA1", BBL_CLOUD_PROVIDER) == BBL_CLOUD_PROVIDER);
+    CHECK(agent.get_subtask_info("7", nullptr, nullptr, nullptr, accounts.provider_of("NetB1", BBL_CLOUD_PROVIDER)) == 0);
+    CHECK(calls(b) == Ids{"get_camera_url NetB1|1.0|x", "modify_printer_name NetB1 name", "get_subtask_info 7"});
     CHECK(calls(*setup.primary).empty());
 
+    CHECK(agent.get_camera_url("NetA1|1.0|x", keep_url, BBL_CLOUD_PROVIDER) == 0);
+    CHECK(agent.modify_printer_name("NetA1", "name", BBL_CLOUD_PROVIDER) == 0);
+    CHECK(calls(*setup.primary) == Ids{"get_camera_url NetA1|1.0|x", "modify_printer_name NetA1 name"});
+
+    // A printer the user took over LAN gets no cloud call from either account.
+    accounts.use_over_lan("NetB2");
+    clear_calls(*setup.primary);
+    clear_calls(b);
+    CHECK(agent.get_camera_url("NetB2|1.0|x", keep_url, BBL_CLOUD_PROVIDER) != 0);
+    CHECK(url.empty());
+    CHECK(agent.modify_printer_name("NetB2", "name", BBL_CLOUD_PROVIDER) != 0);
+    CHECK(agent.get_printer_firmware("NetB2", nullptr, nullptr, BBL_CLOUD_PROVIDER) != 0);
+    CHECK(agent.create_camera_signaling_channel("NetB2", BBL_CLOUD_PROVIDER) == nullptr);
+    CHECK(agent.get_subtask_info("7", nullptr, nullptr, nullptr, accounts.provider_of("NetB2", BBL_CLOUD_PROVIDER)) != 0);
+    CHECK(calls(*setup.primary).empty());
+    CHECK(calls(b).empty());
+    CHECK(agent.get_printer_firmware("NetB1", nullptr, nullptr, BBL_CLOUD_PROVIDER) == 0);
+    CHECK(calls(b) == Ids{"get_printer_firmware NetB1"});
+
+    // An address that arrives after the account stopped does not reach the app.
+    CHECK(agent.get_camera_url("NetB1|1.0|x", keep_url, BBL_CLOUD_PROVIDER) == 0);
+    extra->link->stopped = true;
+    reinterpret_cast<void (*)()>(b.get_function("lynx_fake_late_camera_url"))();
+    CHECK(url == "bambu:///NetB1|1.0|x");
+
+    // Without its account an extra's printer is refused, never handed to the primary.
+    extra.reset();
     accounts.stop();
+    clear_calls(*setup.primary);
     CHECK(agent.get_cloud_agent("bbl#1") == nullptr);
+    url = "unset";
+    CHECK(agent.get_camera_url("NetB1|1.0|x", keep_url, BBL_CLOUD_PROVIDER) != 0);
+    CHECK(url.empty());
+    CHECK(agent.modify_printer_name("NetB1", "name", BBL_CLOUD_PROVIDER) != 0);
+    CHECK(agent.create_camera_signaling_channel("NetB1", BBL_CLOUD_PROVIDER) == nullptr);
+    CHECK(calls(*setup.primary).empty());
 }
 
 TEST_CASE("A stale library copy is replaced, other folders and versions are ignored", "[LynxBambu]")
@@ -795,6 +858,32 @@ TEST_CASE("A forced refresh starts the retries over", "[LynxBambu]")
     server_connected(*one->plugin);
     REQUIRE(wait_for([&] { return one.use_count() == 2; }));
     CHECK(requests() == 6);
+}
+
+TEST_CASE("A rename fetches the list again, also after a request already in flight", "[LynxBambu]")
+{
+    FakeSetup      setup;
+    const fs::path folder   = setup.add_account(1, {"B1"});
+    auto           config   = setup.config();
+    config.refresh_interval = std::chrono::seconds(10);
+    LynxBambuAccounts accounts;
+    accounts.set_queue_on_main_fn(run_now);
+    accounts.start(*setup.primary, config);
+    const auto one      = accounts.account(1);
+    const auto requests = reinterpret_cast<int (*)()>(one->plugin->get_function("lynx_fake_list_requests"));
+    accounts.merge(list_of({"A1"}));
+    REQUIRE(wait_for([&] { return one.use_count() == 2; }));
+    accounts.merge(list_of({"A1"})); // B1 is the extra's from here on
+    CHECK(requests() == 1);
+
+    boost::nowide::ofstream((folder / "delay_ms").string()) << 200;
+    accounts.renamed("A1"); // not an extra's
+    CHECK(requests() == 1);
+    accounts.renamed("B1");
+    REQUIRE(wait_for([&] { return requests() == 2; }));
+    accounts.renamed("B1"); // while that request runs
+    REQUIRE(wait_for([&] { return one.use_count() == 2; }));
+    CHECK(requests() == 3);
 }
 
 TEST_CASE("Concurrent merges never subscribe a printer before start_subscribe", "[LynxBambu]")

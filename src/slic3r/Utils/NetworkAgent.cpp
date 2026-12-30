@@ -513,8 +513,7 @@ int NetworkAgent::get_user_tasks(TaskQueryParams params, std::string* http_body,
 int NetworkAgent::get_printer_firmware(std::string dev_id, unsigned* http_code, std::string* http_body, const std::string& provider)
 {
     // LynxSlicer: an extra's printer is asked for through its own account only.
-    const int owner       = LynxBambuAccounts::instance().owner(dev_id);
-    const auto cloud_agent = get_cloud_agent(owner ? "bbl#" + std::to_string(owner) : provider);
+    const auto cloud_agent = get_cloud_agent(LynxBambuAccounts::instance().provider_of(dev_id, provider));
     if (cloud_agent)
         return cloud_agent->get_printer_firmware(std::move(dev_id), http_code, http_body);
     return -1;
@@ -567,33 +566,36 @@ int NetworkAgent::query_bind_status(std::vector<std::string> query_list,
 
 int NetworkAgent::modify_printer_name(std::string dev_id, std::string dev_name, const std::string& provider)
 {
-    if (LynxBambuAccounts::instance().cloud_refused(dev_id)) // LynxSlicer: read-only
-        return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
-    const auto cloud_agent = get_cloud_agent(provider);
-    if (cloud_agent)
-        return cloud_agent->modify_printer_name(std::move(dev_id), std::move(dev_name));
-    return -1;
+    // LynxSlicer: through the account the printer belongs to
+    auto&      accounts    = LynxBambuAccounts::instance();
+    const auto cloud_agent = get_cloud_agent(accounts.provider_of(dev_id, provider));
+    if (!cloud_agent)
+        return -1;
+    const int result = cloud_agent->modify_printer_name(dev_id, std::move(dev_name));
+    if (result == 0)
+        accounts.renamed(dev_id);
+    return result;
 }
 
 int NetworkAgent::get_camera_url(std::string dev_id, std::function<void(std::string)> callback, const std::string& provider)
 {
-    // LynxSlicer: read-only, no camera or file tunnel to an extra's printer. dev_id is "dev|version|protocols".
-    if (LynxBambuAccounts::instance().cloud_refused(dev_id.substr(0, dev_id.find('|')))) {
-        callback("");
-        return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
-    }
-    const auto cloud_agent = get_cloud_agent(provider);
+    // LynxSlicer: through the account the printer belongs to. dev_id is "dev|version|protocols".
+    const auto&       accounts    = LynxBambuAccounts::instance();
+    const std::string owner       = accounts.provider_of(dev_id.substr(0, dev_id.find('|')), provider);
+    auto              guarded     = accounts.guard_callback(owner, callback); // before the agent, which a stop() then takes away
+    const auto        cloud_agent = get_cloud_agent(owner);
     if (cloud_agent)
-        return cloud_agent->get_camera_url(std::move(dev_id), std::move(callback));
+        return cloud_agent->get_camera_url(std::move(dev_id), std::move(guarded));
+    if (LynxBambuAccounts::is_extra_provider(owner))
+        callback("");
     return -1;
 }
 
 std::unique_ptr<ICameraSignalingChannel>
 NetworkAgent::create_camera_signaling_channel(const std::string& dev_id, const std::string& provider)
 {
-    if (LynxBambuAccounts::instance().cloud_refused(dev_id)) // LynxSlicer: read-only, no camera
-        return nullptr;
-    const auto cloud_agent = get_cloud_agent(provider);
+    // LynxSlicer: through the account the printer belongs to
+    const auto cloud_agent = get_cloud_agent(LynxBambuAccounts::instance().provider_of(dev_id, provider));
     if (cloud_agent)
         return cloud_agent->create_camera_signaling_channel(dev_id);
     return nullptr;
