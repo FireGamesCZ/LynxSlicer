@@ -287,12 +287,14 @@ rejected; Handy device sharing not available):
 - Test program `lynx/tools/bambu_two_sessions/` (build.sh; g++ only, not part of the app). Smoke result:
   one loaded .so gives the SAME agent twice; two file copies of the .so loaded from different paths give
   two independent agents (create/start/destroy clean, no anti-debug refusal). Not yet run logged in.
-- Next step needs the owner: with the app closed, `lynx/tools/bambu_two_sessions/test.sh login` (signs account B in,
-  in `~/.config/LynxSlicer-B`, with its own browser data, since the sign-in page's cookies are shared between data
-  folders), then `test.sh run` (10 minutes; it only listens). Read `RESULT wrong_agent` and the per-minute counts.
-- If it passes: about 4-6 weeks to turn the singleton into one agent per account (wrappers, DeviceManager
-  keyed by account, multi-account login UI, Monitor/SendJob routing); fragile across plugin updates.
-  Never patch the closed plugin.
+- Signed in, 2026-12-30: passed. `lynx/tools/bambu_two_sessions/test.sh login`, then `run` (10 minutes): both accounts
+  signed in and connected to the cloud in one process, each listed and followed its own printer (P1S, X1-class; about
+  298 messages each), `wrong_agent` 0 for both, clean shutdown. The plug-in needs `SSL_CERT_FILE` for HTTPS (`rc=-11,
+  http=0` without it); the app sets it. The sign-in page's cookies are shared between data folders, so account B signs
+  in with its own `XDG_DATA_HOME`; the app will need the same separation. Not tested: hours of running and token
+  refresh, sending a print, the camera, signing out of one account.
+- Next: design. Orca's side is still one agent (`BBLNetworkPlugin` singleton); one library copy and one agent per
+  account, calls routed by the printer's id. Fragile across plug-in updates. Never patch the closed plugin.
 
 Working rules learned this session: builds as `nice -n 19 ionice -c3 cmake --build build --config
 Release --target OrcaSlicer -- -j 8`, one at a time (a -j 12 + LTO build froze the desktop); GUI tests

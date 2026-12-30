@@ -43,6 +43,10 @@ smoke|run)
         [ -f "$b/BambuNetworkEngine.conf" ] || { echo "Account B is not set up; run ./test.sh login first." >&2; exit 1; }
         args+=(--config-a "$a" --config-b "$b" --minutes "${2:-10}")
     fi
+    # The plug-in looks for Debian's certificate bundle; the app points it to the system's own, as here for Fedora.
+    for c in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do
+        [ -f "$c" ] && { export SSL_CERT_FILE="$c"; break; }
+    done
     "$here/bambu_two_sessions" "$1" "${args[@]}"
     ;;
 *) echo "usage: $0 login | smoke | run [minutes]" >&2; exit 2 ;;
