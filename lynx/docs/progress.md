@@ -90,6 +90,10 @@ Last updated: 2026-12-22.
 
 ## Things learned that are easy to forget
 
+- Window identity on Linux: `SetClassName("lynxslicer")` (`GUI_App::init_app_config`) sets the Wayland app id, and
+  the .desktop files' `StartupWMClass` matches it. The default was the binary's name, `orca-slicer`, the same as
+  OrcaSlicer's, so KDE showed the Flatpak OrcaSlicer's name and icon. The program name stays `orca-slicer`: WebKit
+  keeps the web pages' data under it (`~/.local/share/orca-slicer`).
 - Main tab events: wx calls the last bound handler first, and Plater's PAGE_CHANGING handler does not pass
   the event on, so ours is bound after `new Plater` and only validates there (it can veto); what leaving a
   settings page does runs on PAGE_CHANGED, so a switch Plater vetoes (Device without the network plug-in)

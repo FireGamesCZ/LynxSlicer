@@ -2776,6 +2776,11 @@ void GUI_App::init_app_config()
 {
 	// Profiles for the alpha are stored into the PrusaSlicer-alpha directory to not mix with the current release.
     SetAppName(SLIC3R_APP_KEY);
+#ifdef __linux__
+    // LynxSlicer: the Wayland app id, matched to StartupWMClass in the .desktop file. The default, the binary's name,
+    // is OrcaSlicer's too, so a desktop with both installed showed that one's name and icon.
+    SetClassName("lynxslicer");
+#endif
 //	SetAppName(SLIC3R_APP_KEY "-alpha");
 //  SetAppName(SLIC3R_APP_KEY "-beta");
 //	SetAppDisplayName(SLIC3R_APP_NAME);

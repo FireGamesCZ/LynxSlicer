@@ -31,7 +31,7 @@ Icon=lynxslicer
 Terminal=false
 Categories=Graphics;3DGraphics;Engineering;
 MimeType=model/stl;model/3mf;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;application/x-amf;
-StartupWMClass=orca-slicer
+StartupWMClass=lynxslicer
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 # Refresh the icon caches, or menus keep a stale one (written by any other app) that lacks lynxslicer.
