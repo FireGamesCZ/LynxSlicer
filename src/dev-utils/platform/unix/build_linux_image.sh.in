@@ -445,6 +445,9 @@ if [ "\$XDG_SESSION_TYPE" = "wayland" ] && [ "\$ZINK_DISABLE_OVERRIDE" != "1" ];
                 export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
                 export MESA_LOADER_DRIVER_OVERRIDE=zink
                 export GALLIUM_DRIVER=zink
+                # LynxSlicer: with shader objects, zink draws no toolpaths in Preview for the whole run when the
+                # Mesa shader cache is empty, as after each Mesa update (seen on Mesa 26.3.3, NVIDIA 620.85).
+                export ZINK_DEBUG="\${ZINK_DEBUG:+\$ZINK_DEBUG,}noshobj"
                 # WebKit's NVIDIA DMABUF workaround is applied by the binary itself,
                 # gated on the runtime WebKitGTK version (src/OrcaSlicer.cpp).
             fi

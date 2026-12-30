@@ -90,6 +90,11 @@ Last updated: 2026-12-22.
 
 ## Things learned that are easy to forget
 
+- NVIDIA on Wayland runs on Mesa's zink (the launcher forces it, from upstream). With an empty Mesa shader cache,
+  as after each Mesa update, zink's shader-object path draws no toolpaths in Preview until the app is restarted
+  (2026-12-30, Mesa 26.3.3). The launcher sets `ZINK_DEBUG=noshobj`, which fixes it. Reproduce with
+  `MESA_SHADER_CACHE_DISABLE=true` and the harness on headless KWin with `GDK_BACKEND=wayland`; through XWayland,
+  the harness's default, zink draws an empty canvas. `ZINK_DISABLE_OVERRIDE=1` runs on NVIDIA's own GL.
 - Window identity on Linux: `SetClassName("lynxslicer")` (`GUI_App::init_app_config`) sets the Wayland app id, and
   the .desktop files' `StartupWMClass` matches it. The default was the binary's name, `orca-slicer`, the same as
   OrcaSlicer's, so KDE showed the Flatpak OrcaSlicer's name and icon. The program name stays `orca-slicer`: WebKit
