@@ -17,7 +17,19 @@ login)
     cp -rn "$a/plugins" "$b/"
     # The sign-in page's data (cookies) is kept per user, not per data folder: apart, or B may come up as A.
     mkdir -p "$b/webdata" "$b/webcache"
-    echo "Sign in to Bambu account B, check that its printer shows up on the Device tab, then close the app."
+    # A new folder has Bambu's plug-in and its sign-in off; take both settings from account A's folder.
+    python3 - "$a/LynxSlicer.conf" "$b/LynxSlicer.conf" <<'PY'
+import json, os, sys
+def load(path):  # JSON, then a checksum line
+    return json.loads(open(path).read().split("\n# ")[0]) if os.path.exists(path) else {}
+a, b = load(sys.argv[1]), load(sys.argv[2])
+for key in ("installed_networking", "network_plugin_version", "cloud_providers", "region"):
+    if key in a.get("app", {}):
+        b.setdefault("app", {})[key] = a["app"][key]
+with open(sys.argv[2], "w") as f:
+    json.dump(b, f, indent=4)
+PY
+    echo "Sign in to Bambu account B on the Home page (unfold "Bambu Cloud", not Orca Cloud), check that its printer shows up on the Device tab, then close the app."
     XDG_DATA_HOME="$b/webdata" XDG_CACHE_HOME="$b/webcache" "$app/orca-slicer" --datadir "$b" >/dev/null 2>&1 || true
     ;;
 smoke|run)
