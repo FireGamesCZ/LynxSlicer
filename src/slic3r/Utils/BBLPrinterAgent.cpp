@@ -191,12 +191,12 @@ void replace_file(const boost::filesystem::path& path, const std::string& conten
 // re-pointed on every connect: restarting networking points the plug-in back at the bundled folder
 // (GUI_App), and a renewed, changed or cleared CA file is picked up. Re-pointing after start()
 // takes effect on the next connection.
-void BBLPrinterAgent::trust_ca_file(const std::string& dev_id, const std::string& ca_file)
+void BBLPrinterAgent::trust_ca_file(const std::string& dev_id, const std::string& ca_file, BBLNetworkPlugin* instance)
 {
     static std::mutex                         mutex;
     static std::map<std::string, std::string> ca_file_by_dev;
 
-    auto& plugin        = BBLNetworkPlugin::instance();
+    auto& plugin        = instance ? *instance : BBLNetworkPlugin::instance(); // LynxSlicer: static, no plugin()
     auto  agent         = plugin.get_agent();
     auto  set_cert_file = plugin.get_set_cert_file();
     if (!agent || !set_cert_file)
@@ -245,7 +245,10 @@ std::string BBLPrinterAgent::from_orca_payload(std::string json_text)
     return rewrite_filament_ids(std::move(json_text), bambu_filament_id_map().to_bambu);
 }
 
-BBLPrinterAgent::BBLPrinterAgent() = default;
+BBLPrinterAgent::BBLPrinterAgent(BBLNetworkPlugin* plugin) : m_plugin(plugin) {}
+
+// LynxSlicer: the singleton is looked up per call, its address is never stored.
+BBLNetworkPlugin& BBLPrinterAgent::plugin() const { return m_plugin ? *m_plugin : BBLNetworkPlugin::instance(); }
 
 BBLPrinterAgent::~BBLPrinterAgent() = default;
 
@@ -350,7 +353,7 @@ int BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j,
 int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
     json_str = from_orca_payload(std::move(json_str));
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message();
     if (func && agent) {
@@ -373,7 +376,7 @@ int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int 
 
 int BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_connect_printer();
 #if !BBL_RELEASE_TO_PUBLIC
@@ -387,7 +390,7 @@ int BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
     }
 #endif
     if (func && agent) {
-        trust_ca_file(params.dev_id, params.ca_file);
+        trust_ca_file(params.dev_id, params.ca_file, &this->plugin());
         return func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt);
     }
     return -1;
@@ -440,7 +443,7 @@ std::string BBLPrinterAgent::cert_dir_with_cas(const std::string& bundled_dir, c
 
 int BBLPrinterAgent::disconnect_printer()
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_disconnect_printer();
     if (func && agent) {
@@ -452,7 +455,7 @@ int BBLPrinterAgent::disconnect_printer()
 int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
     json_str = from_orca_payload(std::move(json_str));
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message_to_printer();
     if (func && agent) {
@@ -477,7 +480,7 @@ int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string jso
 
 int BBLPrinterAgent::check_cert()
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_check_cert();
     if (func && agent) {
@@ -488,7 +491,7 @@ int BBLPrinterAgent::check_cert()
 
 void BBLPrinterAgent::install_device_cert(std::string dev_id, bool lan_only)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_install_device_cert();
     if (func && agent) {
@@ -502,7 +505,7 @@ void BBLPrinterAgent::install_device_cert(std::string dev_id, bool lan_only)
 
 bool BBLPrinterAgent::start_discovery(bool start, bool sending)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_start_discovery();
     if (func && agent) {
@@ -517,7 +520,7 @@ bool BBLPrinterAgent::start_discovery(bool start, bool sending)
 
 int BBLPrinterAgent::ping_bind(std::string ping_code)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_ping_bind();
     if (func && agent) {
@@ -528,7 +531,7 @@ int BBLPrinterAgent::ping_bind(std::string ping_code)
 
 int BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_bind_detect();
     if (func && agent) {
@@ -539,7 +542,7 @@ int BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detec
 
 int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_bind();
     if (func && agent) {
@@ -562,7 +565,7 @@ int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string de
 
 int BBLPrinterAgent::unbind(std::string dev_id)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_unbind();
     if (func && agent) {
@@ -573,7 +576,7 @@ int BBLPrinterAgent::unbind(std::string dev_id)
 
 int BBLPrinterAgent::request_bind_ticket(std::string* ticket)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_request_bind_ticket();
     if (func && agent) {
@@ -584,7 +587,7 @@ int BBLPrinterAgent::request_bind_ticket(std::string* ticket)
 
 int BBLPrinterAgent::get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_get_hms_snapshot();
     // dev_id/file_name are passed as lvalues to bind the plugin's std::string& params.
@@ -597,7 +600,7 @@ int BBLPrinterAgent::get_hms_snapshot(std::string dev_id, std::string file_name,
 
 int BBLPrinterAgent::set_server_callback(OnServerErrFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_server_callback();
     if (func && agent) {
@@ -612,7 +615,7 @@ int BBLPrinterAgent::set_server_callback(OnServerErrFn fn)
 
 std::string BBLPrinterAgent::get_user_selected_machine()
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_get_user_selected_machine();
     if (func && agent) {
@@ -623,7 +626,7 @@ std::string BBLPrinterAgent::get_user_selected_machine()
 
 int BBLPrinterAgent::set_user_selected_machine(std::string dev_id)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_user_selected_machine();
     if (func && agent) {
@@ -638,7 +641,7 @@ int BBLPrinterAgent::set_user_selected_machine(std::string dev_id)
 
 int BBLPrinterAgent::start_subscribe(std::string module)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_start_subscribe();
     if (func && agent) {
@@ -649,7 +652,7 @@ int BBLPrinterAgent::start_subscribe(std::string module)
 
 int BBLPrinterAgent::stop_subscribe(std::string module)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_stop_subscribe();
     if (func && agent) {
@@ -660,7 +663,7 @@ int BBLPrinterAgent::stop_subscribe(std::string module)
 
 int BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_add_subscribe();
     if (func && agent) {
@@ -671,7 +674,7 @@ int BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
 
 int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_del_subscribe();
     if (func && agent) {
@@ -700,9 +703,8 @@ namespace {
 // in one step: as_legacy()/as_0203() move out of `params` and their prvalue result lands in
 // the by-value ABI argument without another copy; the Current arm moves `params` outright.
 template <typename LegacyFn, typename Fn0203, typename CurrentFn, typename... CallbackFns>
-int dispatch_start(CurrentFn func, PrintParams& params, const CallbackFns&... callbacks)
+int dispatch_start(BBLNetworkPlugin& plugin, CurrentFn func, PrintParams& params, const CallbackFns&... callbacks)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     if (!func || !agent)
         return -1;
@@ -724,31 +726,31 @@ int dispatch_start(CurrentFn func, PrintParams& params, const CallbackFns&... ca
 int BBLPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     return dispatch_start<func_start_print_legacy, func_start_print_0203>(
-        BBLNetworkPlugin::instance().get_start_print(), params, update_fn, cancel_fn, wait_fn);
+        plugin(), plugin().get_start_print(), params, update_fn, cancel_fn, wait_fn);
 }
 
 int BBLPrinterAgent::start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     return dispatch_start<func_start_local_print_with_record_legacy, func_start_local_print_with_record_0203>(
-        BBLNetworkPlugin::instance().get_start_local_print_with_record(), params, update_fn, cancel_fn, wait_fn);
+        plugin(), plugin().get_start_local_print_with_record(), params, update_fn, cancel_fn, wait_fn);
 }
 
 int BBLPrinterAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     return dispatch_start<func_start_send_gcode_to_sdcard_legacy, func_start_send_gcode_to_sdcard_0203>(
-        BBLNetworkPlugin::instance().get_start_send_gcode_to_sdcard(), params, update_fn, cancel_fn, wait_fn);
+        plugin(), plugin().get_start_send_gcode_to_sdcard(), params, update_fn, cancel_fn, wait_fn);
 }
 
 int BBLPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     return dispatch_start<func_start_local_print_legacy, func_start_local_print_0203>(
-        BBLNetworkPlugin::instance().get_start_local_print(), params, update_fn, cancel_fn);
+        plugin(), plugin().get_start_local_print(), params, update_fn, cancel_fn);
 }
 
 int BBLPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     return dispatch_start<func_start_sdcard_print_legacy, func_start_sdcard_print_0203>(
-        BBLNetworkPlugin::instance().get_start_sdcard_print(), params, update_fn, cancel_fn);
+        plugin(), plugin().get_start_sdcard_print(), params, update_fn, cancel_fn);
 }
 
 // ============================================================================
@@ -757,7 +759,7 @@ int BBLPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn upd
 
 int BBLPrinterAgent::set_on_ssdp_msg_fn(OnMsgArrivedFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_ssdp_msg_fn();
     if (func && agent) {
@@ -768,7 +770,7 @@ int BBLPrinterAgent::set_on_ssdp_msg_fn(OnMsgArrivedFn fn)
 
 int BBLPrinterAgent::set_on_printer_connected_fn(OnPrinterConnectedFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_printer_connected_fn();
     if (func && agent) {
@@ -779,7 +781,7 @@ int BBLPrinterAgent::set_on_printer_connected_fn(OnPrinterConnectedFn fn)
 
 int BBLPrinterAgent::set_on_subscribe_failure_fn(GetSubscribeFailureFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_subscribe_failure_fn();
     if (func && agent) {
@@ -790,7 +792,7 @@ int BBLPrinterAgent::set_on_subscribe_failure_fn(GetSubscribeFailureFn fn)
 
 int BBLPrinterAgent::set_on_message_fn(OnMessageFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_message_fn();
     if (func && agent) {
@@ -801,7 +803,7 @@ int BBLPrinterAgent::set_on_message_fn(OnMessageFn fn)
 
 int BBLPrinterAgent::set_on_user_message_fn(OnMessageFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_user_message_fn();
     if (func && agent) {
@@ -812,7 +814,7 @@ int BBLPrinterAgent::set_on_user_message_fn(OnMessageFn fn)
 
 int BBLPrinterAgent::set_on_local_connect_fn(OnLocalConnectedFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_local_connect_fn();
     if (func && agent) {
@@ -823,7 +825,7 @@ int BBLPrinterAgent::set_on_local_connect_fn(OnLocalConnectedFn fn)
 
 int BBLPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_local_message_fn();
     if (func && agent) {
@@ -834,7 +836,7 @@ int BBLPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
 
 int BBLPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 {
-    auto& plugin = BBLNetworkPlugin::instance();
+    auto& plugin = this->plugin();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_queue_on_main_fn();
     if (func && agent) {

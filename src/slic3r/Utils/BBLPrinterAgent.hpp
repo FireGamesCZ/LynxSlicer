@@ -10,7 +10,7 @@
 #include <set>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r { class ICloudServiceAgent; class BBLNetworkPlugin; }
 
 namespace Slic3r {
 
@@ -22,7 +22,8 @@ namespace Slic3r {
  */
 class BBLPrinterAgent : public IPrinterAgent {
 public:
-    BBLPrinterAgent();
+    // LynxSlicer: a null plug-in means BBLNetworkPlugin::instance().
+    explicit BBLPrinterAgent(BBLNetworkPlugin* plugin = nullptr);
     ~BBLPrinterAgent() override;
 
     // Cloud Agent Dependency (not used by BBL - tokens managed internally)
@@ -121,9 +122,12 @@ public:
     // Returns bundled_dir when no extra CA is usable or out_dir cannot be written.
     static std::string cert_dir_with_cas(const std::string& bundled_dir, const std::string& out_dir, const std::set<std::string>& extra_cas);
     // Sets the CA file the plug-in's cert folder trusts for dev_id; an empty ca_file removes it.
-    static void trust_ca_file(const std::string& dev_id, const std::string& ca_file);
+    static void trust_ca_file(const std::string& dev_id, const std::string& ca_file, BBLNetworkPlugin* instance = nullptr);
 
 private:
+    BBLNetworkPlugin& plugin() const; // LynxSlicer
+    BBLNetworkPlugin* m_plugin{nullptr};
+
     int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode);
 };
 

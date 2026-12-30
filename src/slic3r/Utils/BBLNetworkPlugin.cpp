@@ -186,7 +186,9 @@ int BBLNetworkPlugin::initialize(bool using_backup, const std::string& version)
     }
 
     // Load file transfer interface
-    InitFTModule(m_networking_module);
+    // LynxSlicer: process-global, throws on a second call; only the singleton owns it.
+    if (this == s_instance)
+        InitFTModule(m_networking_module);
 
     // Load all function pointers
     load_all_function_pointers();
@@ -223,7 +225,8 @@ int BBLNetworkPlugin::unload()
     // DLL dereferences the old-DLL handle -> access violation.
     destroy_agent();
 
-    UnloadFTModule();
+    if (this == s_instance) // LynxSlicer
+        UnloadFTModule();
 
 #if defined(_MSC_VER) || defined(_WIN32)
     if (m_networking_module) {

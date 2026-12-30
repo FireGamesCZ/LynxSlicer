@@ -12,6 +12,8 @@
 
 namespace Slic3r {
 
+class BBLNetworkPlugin;
+
 /**
  * BBLCloudServiceAgent - BBL DLL wrapper implementation of ICloudServiceAgent.
  *
@@ -21,10 +23,11 @@ namespace Slic3r {
  */
 class BBLCloudServiceAgent : public ICloudServiceAgent {
 public:
-    BBLCloudServiceAgent();
+    // LynxSlicer: a null plug-in means BBLNetworkPlugin::instance().
+    explicit BBLCloudServiceAgent(BBLNetworkPlugin* plugin = nullptr, std::string id = BBL_CLOUD_PROVIDER);
     ~BBLCloudServiceAgent() override;
 
-    std::string get_id() const override { return BBL_CLOUD_PROVIDER; }
+    std::string get_id() const override { return m_id; }
 
     // ========================================================================
     // ICloudServiceAgent Interface Implementation - Auth Methods
@@ -131,6 +134,10 @@ public:
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
 
 private:
+    BBLNetworkPlugin& plugin() const; // LynxSlicer
+    BBLNetworkPlugin* m_plugin{nullptr};
+    std::string m_id;
+
     int set_extra_http_header();
     static std::map<std::string, std::string> get_extra_header();
     bool m_enable_track{false};
