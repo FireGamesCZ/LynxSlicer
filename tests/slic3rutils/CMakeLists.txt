@@ -82,6 +82,7 @@ add_executable(${_TEST_NAME}_tests
     test_python_script_runner.cpp
     test_plugin_operations.cpp
     test_lynx_layout.cpp
+    test_lynx_bambu_accounts.cpp
     test_plugin_json_depth.cpp
     test_plugin_permission_validation.cpp
     test_shortcuts.cpp
@@ -119,6 +120,23 @@ if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
 endif ()
 
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
+
+# LynxSlicer: a stand-in for the Bambu network plug-in, loaded as several copies by the account tests.
+add_library(lynx_fake_bambu MODULE lynx_fake_bambu.cpp)
+set_property(TARGET lynx_fake_bambu PROPERTY FOLDER "tests")
+# The copies must not share state: no STB_GNU_UNIQUE symbols, own symbols bound locally.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fno-gnu-unique LYNX_HAS_FNO_GNU_UNIQUE)
+if (LYNX_HAS_FNO_GNU_UNIQUE)
+    target_compile_options(lynx_fake_bambu PRIVATE -fno-gnu-unique)
+endif ()
+if (UNIX AND NOT APPLE)
+    target_link_options(lynx_fake_bambu PRIVATE "LINKER:-Bsymbolic")
+endif ()
+add_dependencies(${_TEST_NAME}_tests lynx_fake_bambu)
+# Next to the test executable, so it is found wherever build/tests is moved.
+set_property(TARGET lynx_fake_bambu PROPERTY LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:${_TEST_NAME}_tests>")
+target_compile_definitions(${_TEST_NAME}_tests PRIVATE LYNX_FAKE_BAMBU="$<TARGET_FILE_NAME:lynx_fake_bambu>")
 
 orcaslicer_copy_test_dlls(${_TEST_NAME}_tests)
 

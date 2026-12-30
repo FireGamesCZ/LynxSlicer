@@ -19,6 +19,7 @@
 #include "PresetBundleDialog.hpp"
 #include "WebUserLoginDialog.hpp"
 #include "WebViewDialog.hpp"
+#include "slic3r/Utils/LynxBambuAccounts.hpp" // LynxSlicer
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -2353,7 +2354,7 @@ void GUI_App::init_networking_callbacks()
 
 
         m_agent->set_on_server_connected_fn([this](CloudEvent event, int return_code, int reason_code) {
-            if (is_closing()) {
+            if (is_closing() || LynxBambuAccounts::is_extra_provider(event.provider)) { // LynxSlicer
                 return;
             }
             if (return_code == 5) {
@@ -2603,6 +2604,18 @@ void GUI_App::init_networking_callbacks()
         m_agent->set_queue_on_main_fn([this](std::function<void()> callback) {
             CallAfter(callback);
         });
+        // LynxSlicer: an extra account's printers appeared or changed: fetch the list as after a login.
+        LynxBambuAccounts::instance().set_on_list_changed_fn([this] {
+            if (is_closing() || !m_device_manager || app_config->get_stealth_mode())
+                return;
+            // The startup restore is spent on the first list, which an extra's printers are not on yet. A
+            // printer the user left has no record, so it does not come back.
+            if (get_printer_cloud_provider() == BBL_CLOUD_PROVIDER && m_device_manager->selected_machine.empty() &&
+                m_device_manager->has_recorded_last_machine())
+                m_device_manager->restore_last_machine();
+            boost::thread update_thread = boost::thread(
+                [dev = m_device_manager] { dev->update_user_machine_list_info(BBL_CLOUD_PROVIDER); });
+        });
     }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": exit, m_agent=%1%")%m_agent;
 }
@@ -2639,6 +2652,7 @@ GUI_App::~GUI_App()
     }
 
     StaticBambuLib::release();
+    LynxBambuAccounts::instance().stop(); // LynxSlicer: OnExit() does not run when OnInit() fails
     BBLNetworkPlugin::shutdown();
 
 
@@ -2976,6 +2990,7 @@ int GUI_App::OnExit()
     destroy_automation();
     stop_http_server();
     stop_sync_user_preset();
+    LynxBambuAccounts::instance().stop(); // LynxSlicer
     // Also stopped when the main window closes. Its threads read the app config, which ~GUI_App deletes before the updater.
     if (preset_updater != nullptr)
         preset_updater->stop();
@@ -4416,6 +4431,17 @@ bool GUI_App::on_init_network(bool try_backup)
             bbl.track_enable(false);
             bbl.track_remove_files();
             bbl.start();
+            // LynxSlicer: extra Bambu accounts, each with its own copy of the plug-in just set up.
+            LynxBambuAccounts::Config accounts{data_directory, resources_dir() + "/cert", app_config->get_country_code(),
+                                               [this] { return !app_config->get_stealth_mode(); }};
+            accounts.lan_printers = [this] {
+                std::set<std::string> ids;
+                for (const auto& [id, machine] : app_config->get_local_machines())
+                    if (machine.printer_agent_id.empty() || machine.printer_agent_id == BBL_PRINTER_AGENT_ID)
+                        ids.insert(id);
+                return ids;
+            };
+            LynxBambuAccounts::instance().start(plugin, accounts);
         }
     }
 
@@ -5651,6 +5677,10 @@ void GUI_App::post_logout_to_webview(const std::string& provider)
 
 void GUI_App::request_user_logout(const std::string& provider/* = ORCA_CLOUD_PROVIDER*/, bool user_initiated)
 {
+    if (LynxBambuAccounts::is_extra_provider(provider)) // LynxSlicer: never touches the main account's state
+        return;
+    if (provider == BBL_CLOUD_PROVIDER) // LynxSlicer
+        LynxBambuAccounts::instance().forget_primary_selection();
     if (m_agent && m_agent->is_user_login(provider)) {
         m_agent->user_logout(true, provider);
         app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
@@ -6075,6 +6105,10 @@ void GUI_App::request_remove_project(std::string project_id)
 
 void GUI_App::handle_http_error(unsigned int status, std::string body, const std::string& provider)
 {
+    if (LynxBambuAccounts::is_extra_provider(provider)) { // LynxSlicer: no dialog or logout for an extra
+        BOOST_LOG_TRIVIAL(warning) << "http error " << status << " from " << provider;
+        return;
+    }
     // tips body size must less than 1024
     auto evt = new wxCommandEvent(EVT_HTTP_ERROR);
     evt->SetInt(status);
@@ -9272,6 +9306,7 @@ void GUI_App::on_stealth_mode_enter()
 {
     stop_sync_user_preset();
     BOOST_LOG_TRIVIAL(info) << "logout: on_stealth_mode_enter";
+    LynxBambuAccounts::instance().update_online(); // LynxSlicer
     // Stealth mode forces a desktop logout, but the user did not choose "Sign out": guide §8 ties
     // ?signout=1 to the explicit desktop sign-out only. Leave the cloud webview's own session
     // alone, so it is re-checked (and re-seeded with the right account) on the next open.
@@ -9951,7 +9986,7 @@ bool GUI_App::show_modal_ip_address_enter_dialog(bool input_sn, wxString title)
                 wxGetApp().app_config->save();
 
                 obj->set_dev_ip(ip_address.ToStdString());
-                obj->set_access_code(access_code.ToStdString());
+                obj->set_user_access_code(access_code.ToStdString()); // LynxSlicer
             }
         }
     });

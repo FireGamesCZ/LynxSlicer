@@ -1,4 +1,5 @@
 #include "PrinterNetworkTypes.hpp"
+#include "slic3r/Utils/LynxBambuAccounts.hpp" // LynxSlicer
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
 #include "HMS.hpp"
@@ -545,11 +546,15 @@ void MachineObject::revoke_access()
 
 std::string MachineObject::get_access_code() const
 {
+    if (LynxBambuAccounts::instance().owns(dev_id)) // LynxSlicer: no direct channel to an extra's printer
+        return {};
     return access_code;
 }
 
 void MachineObject::set_access_code(std::string code, bool only_refresh)
 {
+    if (LynxBambuAccounts::instance().owns(dev_id)) // LynxSlicer: an extra's saved code is left as it is
+        return;
     this->access_code = code;
     m_access_revoked = false;
     if (only_refresh) {
@@ -578,6 +583,13 @@ void MachineObject::set_access_code(std::string code, bool only_refresh)
             }
         }
     }
+}
+
+void MachineObject::set_user_access_code(std::string code, bool only_refresh)
+{
+    if (is_lan_mode_printer() && !code.empty()) // LynxSlicer
+        LynxBambuAccounts::instance().use_over_lan(dev_id);
+    set_access_code(std::move(code), only_refresh);
 }
 
 void MachineObject::set_ca_file(std::string path, bool only_refresh)
@@ -5106,6 +5118,8 @@ void MachineObject::free_slice_info()
 
 void MachineObject::update_slice_info(std::string project_id, std::string profile_id, std::string subtask_id, int plate_idx)
 {
+    if (LynxBambuAccounts::instance().owns(dev_id)) // LynxSlicer: its tasks are not the main account's
+        return;
     if (!m_agent) return;
 
     if (project_id_ != project_id || profile_id_ != profile_id || slice_info == nullptr || subtask_id_ != subtask_id) {

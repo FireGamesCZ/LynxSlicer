@@ -958,6 +958,9 @@ set(SLIC3R_GUI_SOURCES
     Utils/BBLPrinterAgent.hpp
     Utils/BBLNetworkPlugin.cpp
     Utils/BBLNetworkPlugin.hpp
+    Utils/LynxBambuAccounts.cpp
+    Utils/LynxBambuAccounts.hpp
+    Utils/LynxBambuRouting.hpp
     Utils/OrcaMqttConnection.cpp
     Utils/OrcaMqttConnection.hpp
     Utils/Obico.cpp

@@ -237,6 +237,8 @@ public:
     void revoke_access();
     std::string get_access_code() const;
     void set_access_code(std::string code, bool only_refresh = true);
+    // LynxSlicer: a code from the user's own LAN connection; it takes an extra account's printer over.
+    void set_user_access_code(std::string code, bool only_refresh = true);
     // CA certificate the user chose for this LAN printer (see BBLocalMachine::ca_file).
     std::string get_ca_file() const { return ca_file; }
     void set_ca_file(std::string path, bool only_refresh = true);

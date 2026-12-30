@@ -18,6 +18,7 @@
 #include "ICameraSignalingChannel.hpp"
 #include "IPrinterAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
+#include "LynxBambuAccounts.hpp" // LynxSlicer
 #include "bambu_networking.hpp"
 
 namespace Slic3r {
@@ -71,7 +72,11 @@ int NetworkAgent::initialize_network_module(bool using_backup, const std::string
     return BBLNetworkPlugin::instance().initialize(using_backup, version);
 }
 
-int NetworkAgent::unload_network_module() { return BBLNetworkPlugin::instance().unload(); }
+int NetworkAgent::unload_network_module()
+{
+    LynxBambuAccounts::instance().stop(); // LynxSlicer: extras go before the primary
+    return BBLNetworkPlugin::instance().unload();
+}
 
 bool NetworkAgent::is_network_module_loaded() { return BBLNetworkPlugin::instance().is_loaded(); }
 
@@ -190,7 +195,7 @@ std::shared_ptr<ICloudServiceAgent> NetworkAgent::get_cloud_agent(const std::str
 {
     const auto& key = (provider.empty() || provider == ORCA_CLOUD_PROVIDER) ? ORCA_CLOUD_PROVIDER : provider;
     auto it = m_cloud_agents.find(key);
-    return it != m_cloud_agents.end() ? it->second : nullptr;
+    return it != m_cloud_agents.end() ? it->second : LynxBambuAccounts::instance().cloud_agent(key); // LynxSlicer: "bbl#n"
 }
 
 // ============================================================================
@@ -201,6 +206,7 @@ int NetworkAgent::set_queue_on_main_fn(QueueOnMainFn fn, const std::string& prov
 {
     const auto cloud_agent = get_cloud_agent(provider);
     m_printer_callbacks.queue_on_main_fn = fn;
+    LynxBambuAccounts::instance().set_queue_on_main_fn(fn); // LynxSlicer
 
     int ret = -1;
     if (cloud_agent)
@@ -248,18 +254,21 @@ int NetworkAgent::start()
 
 int NetworkAgent::set_on_server_connected_fn(AppOnServerConnectedFn fn)
 {
+    LynxBambuAccounts::instance().set_on_server_connected_fn(fn); // LynxSlicer
     return invoke_on_all_cloud_agents(m_cloud_agents,
                                       [fn](ICloudServiceAgent& cloud_agent) { return cloud_agent.set_on_server_connected_fn(fn); });
 }
 
 int NetworkAgent::set_on_http_error_fn(AppOnHttpErrorFn fn)
 {
+    LynxBambuAccounts::instance().set_on_http_error_fn(fn); // LynxSlicer
     return invoke_on_all_cloud_agents(m_cloud_agents,
                                       [fn](ICloudServiceAgent& cloud_agent) { return cloud_agent.set_on_http_error_fn(fn); });
 }
 
 int NetworkAgent::set_get_country_code_fn(GetCountryCodeFn fn)
 {
+    LynxBambuAccounts::instance().set_get_country_code_fn(fn); // LynxSlicer
     return invoke_on_all_cloud_agents(m_cloud_agents,
                                       [fn](ICloudServiceAgent& cloud_agent) { return cloud_agent.set_get_country_code_fn(fn); });
 }
@@ -362,7 +371,9 @@ std::string NetworkAgent::get_cloud_login_url(const std::string& language, const
 
 int NetworkAgent::connect_server()
 {
-    return invoke_on_all_cloud_agents(m_cloud_agents, [](ICloudServiceAgent& cloud_agent) { return cloud_agent.connect_server(); });
+    const int result = invoke_on_all_cloud_agents(m_cloud_agents, [](ICloudServiceAgent& cloud_agent) { return cloud_agent.connect_server(); });
+    LynxBambuAccounts::instance().connect_server(); // LynxSlicer: after the main account
+    return result;
 }
 
 bool NetworkAgent::is_server_connected(const std::string& provider)
@@ -375,15 +386,14 @@ bool NetworkAgent::is_server_connected(const std::string& provider)
 
 int NetworkAgent::refresh_connection(const std::string& provider)
 {
+    int result = -1;
     if(provider.empty())
-        return invoke_on_all_cloud_agents(m_cloud_agents, [](ICloudServiceAgent& cloud_agent) { return cloud_agent.refresh_connection(); });
-    else {
-        const auto cloud_agent = get_cloud_agent(provider);
-        if (cloud_agent)
-            return cloud_agent->refresh_connection();
-        return -1;
-    }
-     
+        result = invoke_on_all_cloud_agents(m_cloud_agents, [](ICloudServiceAgent& cloud_agent) { return cloud_agent.refresh_connection(); });
+    else if (const auto cloud_agent = get_cloud_agent(provider))
+        result = cloud_agent->refresh_connection();
+    if (provider.empty() || provider == BBL_CLOUD_PROVIDER) // LynxSlicer: after the main account
+        LynxBambuAccounts::instance().refresh_connection();
+    return result;
 }
 
 void NetworkAgent::enable_multi_machine(bool enable, const std::string& provider)
@@ -476,6 +486,8 @@ int NetworkAgent::get_user_print_info(unsigned int* http_code, std::string* http
 
     const int result = cloud_agent->get_user_print_info(http_code, http_body);
     if (result == 0 && http_body) {
+        if (provider == BBL_CLOUD_PROVIDER) // LynxSlicer: add the extra accounts' printers
+            *http_body = LynxBambuAccounts::instance().merge(*http_body);
         try {
             nlohmann::json response = nlohmann::json::parse(*http_body);
             response["provider"] = provider;
@@ -500,7 +512,9 @@ int NetworkAgent::get_user_tasks(TaskQueryParams params, std::string* http_body,
 
 int NetworkAgent::get_printer_firmware(std::string dev_id, unsigned* http_code, std::string* http_body, const std::string& provider)
 {
-    const auto cloud_agent = get_cloud_agent(provider);
+    // LynxSlicer: an extra's printer is asked for through its own account only.
+    const int owner       = LynxBambuAccounts::instance().owner(dev_id);
+    const auto cloud_agent = get_cloud_agent(owner ? "bbl#" + std::to_string(owner) : provider);
     if (cloud_agent)
         return cloud_agent->get_printer_firmware(std::move(dev_id), http_code, http_body);
     return -1;
@@ -553,6 +567,8 @@ int NetworkAgent::query_bind_status(std::vector<std::string> query_list,
 
 int NetworkAgent::modify_printer_name(std::string dev_id, std::string dev_name, const std::string& provider)
 {
+    if (LynxBambuAccounts::instance().cloud_refused(dev_id)) // LynxSlicer: read-only
+        return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
     const auto cloud_agent = get_cloud_agent(provider);
     if (cloud_agent)
         return cloud_agent->modify_printer_name(std::move(dev_id), std::move(dev_name));
@@ -561,6 +577,11 @@ int NetworkAgent::modify_printer_name(std::string dev_id, std::string dev_name, 
 
 int NetworkAgent::get_camera_url(std::string dev_id, std::function<void(std::string)> callback, const std::string& provider)
 {
+    // LynxSlicer: read-only, no camera or file tunnel to an extra's printer. dev_id is "dev|version|protocols".
+    if (LynxBambuAccounts::instance().cloud_refused(dev_id.substr(0, dev_id.find('|')))) {
+        callback("");
+        return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
+    }
     const auto cloud_agent = get_cloud_agent(provider);
     if (cloud_agent)
         return cloud_agent->get_camera_url(std::move(dev_id), std::move(callback));
@@ -570,6 +591,8 @@ int NetworkAgent::get_camera_url(std::string dev_id, std::function<void(std::str
 std::unique_ptr<ICameraSignalingChannel>
 NetworkAgent::create_camera_signaling_channel(const std::string& dev_id, const std::string& provider)
 {
+    if (LynxBambuAccounts::instance().cloud_refused(dev_id)) // LynxSlicer: read-only, no camera
+        return nullptr;
     const auto cloud_agent = get_cloud_agent(provider);
     if (cloud_agent)
         return cloud_agent->create_camera_signaling_channel(dev_id);

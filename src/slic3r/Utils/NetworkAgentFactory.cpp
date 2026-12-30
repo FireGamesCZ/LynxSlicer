@@ -1,4 +1,5 @@
 #include "NetworkAgentFactory.hpp"
+#include "LynxBambuAccounts.hpp" // LynxSlicer
 #include "CloudProvider.hpp"
 #include "IPrinterAgent.hpp"
 #include "ICloudServiceAgent.hpp"
@@ -197,7 +198,7 @@ void NetworkAgentFactory::register_all_agents()
         register_printer_agent(info.id, info.name,
                                [](std::shared_ptr<ICloudServiceAgent> cloud_agent,
                                   const std::string& /*log_dir*/) -> std::shared_ptr<IPrinterAgent> {
-                                   auto agent = std::make_shared<BBLPrinterAgent>();
+                                   auto agent = std::make_shared<LynxBambuPrinterAgent>(); // LynxSlicer: routes extra accounts
                                    if (cloud_agent)
                                        agent->set_cloud_agent(cloud_agent);
                                    return agent;

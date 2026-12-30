@@ -142,13 +142,22 @@ int BBLNetworkPlugin::initialize(bool using_backup, const std::string& version)
     library = using_backup ? (plugin_folder / versioned_name).string()
                            : resolve_library_path(version);
 
+    return load(library, version, true);
+}
+
+// LynxSlicer: split from initialize() so an extra account can load its own copy by path.
+int BBLNetworkPlugin::load(const std::string& library, const std::string& version, bool exe_dir_fallback)
+{
+    std::string loaded_path = library;
+
 #if defined(_MSC_VER) || defined(_WIN32)
     wchar_t lib_wstr[256];
     memset(lib_wstr, 0, sizeof(lib_wstr));
     ::MultiByteToWideChar(CP_UTF8, NULL, library.c_str(), strlen(library.c_str())+1, lib_wstr, sizeof(lib_wstr) / sizeof(lib_wstr[0]));
     m_networking_module = LoadLibrary(lib_wstr);
     if (!m_networking_module) {
-        std::string library_path = get_libpath_in_current_directory(std::string(BAMBU_NETWORK_LIBRARY));
+        // LynxSlicer: exe_dir_fallback
+        std::string library_path = exe_dir_fallback ? get_libpath_in_current_directory(std::string(BAMBU_NETWORK_LIBRARY)) : std::string();
         if (library_path.empty()) {
             set_load_error(
                 _u8L("Network library not found"),
@@ -160,8 +169,10 @@ int BBLNetworkPlugin::initialize(bool using_backup, const std::string& version)
         memset(lib_wstr, 0, sizeof(lib_wstr));
         ::MultiByteToWideChar(CP_UTF8, NULL, library_path.c_str(), strlen(library_path.c_str())+1, lib_wstr, sizeof(lib_wstr) / sizeof(lib_wstr[0]));
         m_networking_module = LoadLibrary(lib_wstr);
+        loaded_path = library_path; // LynxSlicer
     }
 #else
+    (void) exe_dir_fallback;
     m_networking_module = dlopen(library.c_str(), RTLD_LAZY);
     if (!m_networking_module) {
         char* dll_error = dlerror();
@@ -185,6 +196,8 @@ int BBLNetworkPlugin::initialize(bool using_backup, const std::string& version)
         return -1;
     }
 
+    m_library_path = loaded_path; // LynxSlicer
+
     // Load file transfer interface
     // LynxSlicer: process-global, throws on a second call; only the singleton owns it.
     if (this == s_instance)
@@ -207,7 +220,7 @@ int BBLNetworkPlugin::initialize(bool using_backup, const std::string& version)
     }
 
     BOOST_LOG_TRIVIAL(info) << "BBLNetworkPlugin::initialize: abi=" << network_abi_name(m_network_abi)
-        << ", library=" << library
+        << ", library=" << loaded_path
         << ", version=" << (loaded_version.empty() ? "unknown" : loaded_version)
         << ", send_message=" << (m_send_message ? "loaded" : "null")
         << ", start_print=" << (m_start_print ? "loaded" : "null")
@@ -249,6 +262,7 @@ int BBLNetworkPlugin::unload()
 #endif
 
     clear_all_function_pointers();
+    m_library_path.clear(); // LynxSlicer
 
     // Safe to reset only because every pointer was nulled just above and every dispatcher is
     // guarded on a non-null pointer, so no stale generation is reachable.

@@ -1,3 +1,4 @@
+#include "slic3r/Utils/LynxBambuAccounts.hpp" // LynxSlicer
 #include "DevManager.h"
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
@@ -573,7 +574,7 @@ namespace Slic3r
         obj->bind_ssdp_version = version;
         obj->m_is_online = true;
         obj->last_alive = Slic3r::Utils::get_current_time_utc();
-        obj->set_access_code(access_code, false);
+        obj->set_user_access_code(access_code, false); // LynxSlicer
         if ((agent_changed || obj->get_ca_file().empty()) && get_app_config())
             obj->set_ca_file(get_stored_ca_file(get_app_config(), machine.dev_id, obj->printer_agent_id), false);
 
@@ -1205,10 +1206,18 @@ namespace Slic3r
         }
     }
 
+    bool DeviceManager::has_recorded_last_machine() const
+    {
+        AppConfig* config = get_app_config();
+        return config && !config->get(LAST_SELECTED_MACHINE_SECTION, get_current_printer_agent_id()).empty();
+    }
+
     // The remembered printer is kept per printer agent: each agent lists its own machines, so a
     // printer preset of another agent in between must not make Orca forget this agent's printer.
     void DeviceManager::record_user_last_machine(const std::string& dev_id)
     {
+        if (dev_id.empty()) // LynxSlicer: a cleared selection keeps no printer for a later extra's one
+            LynxBambuAccounts::instance().forget_primary_selection();
         AppConfig*        config   = get_app_config();
         const std::string agent_id = get_current_printer_agent_id();
         if (!config || agent_id.empty())

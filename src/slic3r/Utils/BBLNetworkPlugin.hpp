@@ -217,6 +217,9 @@ public:
      */
     bool is_loaded() const;
 
+    // LynxSlicer: the file the loaded library came from.
+    const std::string& library_path() const { return m_library_path; }
+
     /**
      * Get the plugin version string.
      */
@@ -437,6 +440,7 @@ private:
     BBLNetworkPlugin();
     ~BBLNetworkPlugin();
 
+    int  load(const std::string& library, const std::string& version, bool exe_dir_fallback); // LynxSlicer
     void load_all_function_pointers();
     void clear_all_function_pointers();
 
@@ -448,6 +452,8 @@ private:
     void* m_networking_module{nullptr};
     void* m_source_module{nullptr};
 #endif
+
+    std::string m_library_path; // LynxSlicer
 
     // Shared agent handle
     void* m_agent{nullptr};

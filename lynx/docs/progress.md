@@ -295,6 +295,9 @@ rejected; Handy device sharing not available):
   refresh, sending a print, the camera, signing out of one account.
 - Next: design. Orca's side is still one agent (`BBLNetworkPlugin` singleton); one library copy and one agent per
   account, calls routed by the printer's id. Fragile across plug-in updates. Never patch the closed plugin.
+- Step 1b (read-only extra accounts, `LynxBambu*` in `src/slic3r/Utils/`; plan in
+  `docs/superpowers/multi-account-plan.md`): built, unit tests pass against a fake plug-in. Never run in the app
+  or with a real account; the plan's by-hand check is next.
 
 Working rules learned this session: builds as `nice -n 19 ionice -c3 cmake --build build --config
 Release --target OrcaSlicer -- -j 8`, one at a time (a -j 12 + LTO build froze the desktop); GUI tests

@@ -1,4 +1,5 @@
 #include "WebGuideDialog.hpp"
+#include "slic3r/Utils/LynxBambuAccounts.hpp" // LynxSlicer
 #include "CloudProvider.hpp"
 #include "ConfigWizard.hpp"
 
@@ -919,6 +920,7 @@ int GuideFrame::SaveProfile()
 
     m_MainPtr->app_config->set("region", m_Region);
     m_MainPtr->app_config->set_bool("stealth_mode", StealthMode);
+    LynxBambuAccounts::instance().update_online(); // LynxSlicer
 
     //finish
     m_MainPtr->app_config->set(std::string(m_SectionName.mb_str()), "finish", true);

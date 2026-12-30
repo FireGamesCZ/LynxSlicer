@@ -93,6 +93,7 @@ public:
     // machines, else once an accepted cloud machine list holds it. Any selection, and logging out,
     // settle a pending restore.
     void restore_last_machine();
+    bool has_recorded_last_machine() const; // LynxSlicer: without the plug-in's own selection
     bool has_pending_last_machine_restore() const { return m_restore_last_machine; }
     void update_user_machine_list_info(const std::string& provider);
     void parse_user_print_info(std::string body);
