@@ -298,10 +298,22 @@ rejected; Handy device sharing not available):
 - Step 1b (read-only extra accounts, `LynxBambu*` in `src/slic3r/Utils/`; plan in
   `docs/superpowers/multi-account-plan.md`): done; the owner sees both real printers in the app (2026-12-30).
 - Step 2 (control and camera): commands, device certificate, camera and file URLs, error snapshots, rename and task
-  lookup go through the printer's own account; reviewed (2 rounds), tests pass against the fake plug-in, not yet tried
-  with the real one. Still refused for an extra's printer: anything that starts a print or sends a file (step 3),
+  lookup go through the printer's own account; reviewed (2 rounds), tests pass against the fake plug-in; light,
+  signed query and camera work on account B's real printer, but see the next point. Still refused for an extra's printer: anything that starts a print or sends a file (step 3),
   unbind, model ratings (they would be sent as the main account). Known until step 3: the calibration wizard shows a
   refused calibration print as running, and Send to Printer blames the network.
+
+- Two agents in one process do not work fully (2026-12-30): only the agent created last can ask for a camera address or
+  send accepted signed commands; `create_agent` in the second library copy is enough to break the first (camera 403,
+  signed commands `0502-400C`), in either order, also when both are created before either starts, and destroying the
+  second does not help. Status, light and device lists keep working, which is why step 1 looked fine. Not the cause:
+  `X-BBL-Device-ID`, the working directory, the server. Two processes work (checked by the owner, both cameras).
+  Reproduce with `lynx/tools/bambu_two_sessions/test.sh signed`; the test needs `pushall` and `get_access_code` after
+  connecting, else the plug-in only says `wait_info`. In the test tool signed queries fail even alone (`0502-400A`),
+  so only its camera result counts.
+- Next, step 2b: each extra account's plug-in runs in a hidden helper process (the app's own binary), and the account
+  layer talks to it instead of a library copy. Until then keep no folder in `bambu_accounts/`: with one, the main
+  account's camera and signed commands are refused. `71f5986954` stays unpushed until 2b works on both real printers.
 
 Working rules learned this session: builds as `nice -n 19 ionice -c3 cmake --build build --config
 Release --target OrcaSlicer -- -j 8`, one at a time (a -j 12 + LTO build froze the desktop); GUI tests

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Two Bambu cloud accounts in one process: ./test.sh login, then ./test.sh run [minutes].
-# Account A is the one signed in in LynxSlicer; account B gets a data folder of its own. The test only listens.
+# ./test.sh signed: which step of adding account B breaks A's camera and signed commands; then both accounts in two
+# processes. It sends status queries and camera address requests to both printers, nothing that moves or prints.
+# Account A is the one signed in in LynxSlicer; account B gets a data folder of its own. "run" only listens.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 app="$HOME/.local/opt/LynxSlicer"
@@ -32,7 +34,7 @@ PY
     echo "Sign in to Bambu account B on the Home page (unfold "Bambu Cloud", not Orca Cloud), check that its printer shows up on the Device tab, then close the app."
     XDG_DATA_HOME="$b/webdata" XDG_CACHE_HOME="$b/webcache" "$app/orca-slicer" --datadir "$b" >/dev/null 2>&1 || true
     ;;
-smoke|run)
+smoke|run|signed)
     [ -x "$here/bambu_two_sessions" ] || "$here/build.sh"
     t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
     mkdir "$t/1" "$t/2"
@@ -47,7 +49,23 @@ smoke|run)
     for c in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do
         [ -f "$c" ] && { export SSL_CERT_FILE="$c"; break; }
     done
+    if [ "$1" = signed ]; then
+        # Each folder's own install id, as the app sends it.
+        id() { python3 -c 'import json,sys; print(json.loads(open(sys.argv[1]).read().split("\n# ")[0])["app"].get("slicer_uuid",""))' "$1/LynxSlicer.conf"; }
+        ida=$(id "$a"); idb=$(id "$b")
+        "$here/bambu_two_sessions" signed "${args[@]}" --config-a "$a" --config-b "$b" --device-id-a "$ida" --device-id-b "$idb" | grep -E "CHECK|FATAL|no |failed" || true
+        for mode in steps together; do
+            echo "-- $mode"
+            "$here/bambu_two_sessions" $mode "${args[@]}" --config-a "$a" --config-b "$b" --device-id-a "$ida" --device-id-b "$idb" | grep -E "CAMERA|FATAL|no " || true
+        done
+        echo "-- two processes"
+        "$here/bambu_two_sessions" solo --plugin "$t/1/$lib" --scratch "$t" --config-a "$a" --device-id-a "$ida" --checks 4 | grep -E "CHECK|FATAL|no " | sed "s/^/main account: /" &
+        sleep 18
+        "$here/bambu_two_sessions" solo --plugin "$t/2/$lib" --scratch "$t" --config-a "$b" --device-id-a "$idb" --checks 2 | grep -E "CHECK|FATAL|no " | sed "s/^/account B:    /" || true
+        wait
+        exit 0
+    fi
     "$here/bambu_two_sessions" "$1" "${args[@]}"
     ;;
-*) echo "usage: $0 login | smoke | run [minutes]" >&2; exit 2 ;;
+*) echo "usage: $0 login | smoke | run [minutes] | signed" >&2; exit 2 ;;
 esac

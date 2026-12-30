@@ -3,6 +3,11 @@
 // and mirrors the call order of GUI_App::on_init_network(). Not part of the app build.
 //
 //   bambu_two_sessions smoke [--plugin SO] [--scratch DIR]
+//   bambu_two_sessions signed --config-a DIR --config-b DIR ...   adds account B step by step and checks after each
+//                      step whether each account's camera address and a signed query still work
+//   bambu_two_sessions steps --config-a DIR --config-b DIR ...    A's camera address after each set-up call of B
+//   bambu_two_sessions together --config-a DIR --config-b DIR ... both agents created before either is set up
+//   bambu_two_sessions solo --config-a DIR [--checks N]           the same checks for one account, every 10 s
 //   bambu_two_sessions run --config-a DIR --config-b DIR --minutes N [--plugin SO] [--scratch DIR]
 //
 // Never prints payloads: only event names, lengths, the JSON "command" field and redacted ids.
@@ -20,6 +25,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -73,6 +79,9 @@ typedef std::string (*func_get_user_id)(void* agent);
 typedef std::string (*func_get_user_name)(void* agent);
 typedef std::string (*func_get_user_selected_machine)(void* agent);
 typedef int (*func_set_user_selected_machine)(void* agent, std::string dev_id);
+typedef int (*func_send_message)(void* agent, std::string dev_id, std::string json_str, int qos, int flag);
+typedef void (*func_install_device_cert)(void* agent, std::string dev_id, bool lan_only);
+typedef int (*func_get_camera_url)(void* agent, std::string dev_id, std::function<void(std::string)> callback);
 typedef int (*func_get_user_print_info)(void* agent, unsigned int* http_code, std::string* http_body);
 
 // ---------------------------------------------------------------------------------------------
@@ -148,6 +157,7 @@ struct Api
     F(track_enable) F(connect_server) F(is_server_connected) F(start_subscribe) F(stop_subscribe) F(add_subscribe)
     F(del_subscribe) F(enable_multi_machine) F(start_discovery) F(is_user_login) F(get_user_id) F(get_user_name)
     F(get_user_selected_machine) F(set_user_selected_machine) F(get_user_print_info)
+    F(send_message) F(install_device_cert) F(get_camera_url)
 #undef F
     func_set_on_message_fn set_on_message_fn = nullptr, set_on_user_message_fn = nullptr, set_on_local_message_fn = nullptr;
 
@@ -169,6 +179,7 @@ struct Api
         R(track_enable) R(connect_server) R(is_server_connected) R(start_subscribe) R(stop_subscribe) R(add_subscribe)
         R(del_subscribe) R(enable_multi_machine) R(start_discovery) R(is_user_login) R(get_user_id) R(get_user_name)
         R(get_user_selected_machine) R(set_user_selected_machine) R(get_user_print_info)
+        R(send_message) R(install_device_cert) R(get_camera_url)
 #undef R
         set_on_message_fn       = reinterpret_cast<func_set_on_message_fn>(sym("set_on_message_fn"));
         set_on_user_message_fn  = reinterpret_cast<func_set_on_message_fn>(sym("set_on_user_message_fn"));
@@ -185,12 +196,38 @@ struct Agent
     const char* tag;            // "A" / "B"
     struct Api* api = nullptr;  // the library instance this agent lives in
     std::string config_dir, log_dir, country = "US";
+    std::string device_id;                                        // X-BBL-Device-ID, left out when empty
     void* a = nullptr;
     std::set<std::string> own_devs;                               // bound to this account
     std::map<std::string, int> msg_count, user_msg_count;         // per dev id
     std::atomic<int> wrong_agent{0}, server_connected_events{0};
+    bool        cert = false;
+    std::string dev, version;                                     // signed mode: the checked printer and its firmware
+    std::map<std::string, std::string> replies;                   // sequence_id -> outcome of the signed query
     std::mutex& mtx = g_dev_mtx;
 };
+
+// Keeps only the firmware version and the outcome of our own queries.
+static void note_reply(Agent& g, const std::string& msg)
+{
+    const std::string cmd = json_str_field(msg, "command");
+    if (msg == "wait_info" || msg.rfind("device_cert_", 0) == 0) LOG("[%s] plug-in says %s", g.tag, msg.c_str());
+    if (std::getenv("BAMBU_TEST_VERBOSE")) LOG("[%s] message cmd=%s len=%zu", g.tag, cmd.c_str(), msg.size());
+    std::lock_guard<std::mutex> lk(g.mtx);
+    if (msg == "device_cert_installed") g.cert = true;
+    if (cmd == "get_version" || msg.find("\"get_version\"") != std::string::npos) {
+        const size_t ota = msg.find("\"ota\"");
+        if (ota != std::string::npos) {
+            const size_t open = msg.rfind('{', ota);
+            g.version = json_str_field(msg, "sw_ver", open);
+        }
+    } else if (msg.find("\"extrusion_cali_get\"") != std::string::npos) {
+        const size_t err = msg.find("\"err_code\":");
+        std::string outcome = json_str_field(msg, "result");
+        if (err != std::string::npos) outcome = "err_code " + std::to_string(std::strtoul(msg.c_str() + err + 11, nullptr, 10));
+        g.replies[json_str_field(msg, "sequence_id")] = outcome;
+    }
+}
 
 static void count_msg(Agent& g, Agent& other, const char* kind, std::map<std::string, int>& counter,
                       const std::string& dev_id_raw, const std::string& msg)
@@ -231,6 +268,7 @@ static void wire_callbacks(Api& api, Agent& g, Agent& other)
     api.set_on_http_error_fn(g.a, [p](unsigned code, std::string body) {
         LOG("[%s] on_http_error code=%u body_len=%zu", p->tag, code, body.size()); });
     api.set_on_message_fn(g.a, [p, o](std::string dev, std::string msg) {
+        note_reply(*p, msg);
         count_msg(*p, *o, "on_message", p->msg_count, dev, msg); });
     api.set_on_user_message_fn(g.a, [p, o](std::string dev, std::string msg) {
         LOG("[%s] on_user_message dev=%s cmd=%s len=%zu", p->tag, tail4(strip_tunnel(dev)).c_str(), json_str_field(msg, "command").c_str(), msg.size());
@@ -243,33 +281,43 @@ static void wire_callbacks(Api& api, Agent& g, Agent& other)
 
 // GUI_App::on_init_network() order: create_agent, set_config_dir, init_log, set_cert_file,
 // callbacks, set_country_code, track_enable(false), start (start() sets the extra HTTP header first).
-static bool setup_agent(Api& api, Agent& g, Agent& other, const std::string& cert_dir)
+static bool setup_agent(Api& api, Agent& g, Agent& other, const std::string& cert_dir,
+                        const std::function<void(const char*)>& after = [](const char*) {})
 {
+    LOG("[%s] check_debug_consistent -> %d, version %s", g.tag, (int) api.check_debug_consistent(false), api.get_version().c_str());
     std::string s;
     s = std::string("[") + g.tag + "] create_agent"; step(s.c_str());
-    g.a = api.create_agent(g.log_dir);
+    if (!g.a) g.a = api.create_agent(g.log_dir); // "together" creates both beforehand
     LOG("[%s] agent=%p", g.tag, g.a);
     if (!g.a) return false;
+    after("create_agent");
     step(g.tag[0] == 'A' ? "[A] set_config_dir" : "[B] set_config_dir");
     LOG("[%s] set_config_dir -> %d", g.tag, api.set_config_dir(g.a, g.config_dir));
+    after("set_config_dir");
     step(g.tag[0] == 'A' ? "[A] init_log" : "[B] init_log");
     LOG("[%s] init_log -> %d", g.tag, api.init_log(g.a));
+    after("init_log");
     step(g.tag[0] == 'A' ? "[A] set_cert_file" : "[B] set_cert_file");
     LOG("[%s] set_cert_file -> %d", g.tag, api.set_cert_file(g.a, cert_dir, "slicer_base64.cer"));
+    after("set_cert_file");
     step(g.tag[0] == 'A' ? "[A] set callbacks" : "[B] set callbacks");
     wire_callbacks(api, g, other);
     step(g.tag[0] == 'A' ? "[A] set_country_code" : "[B] set_country_code");
     LOG("[%s] set_country_code(%s) -> %d", g.tag, g.country.c_str(), api.set_country_code(g.a, g.country));
+    after("set_country_code");
     step(g.tag[0] == 'A' ? "[A] track_enable(false)" : "[B] track_enable(false)");
     LOG("[%s] track_enable(false) -> %d", g.tag, api.track_enable(g.a, false));
-    // BBLCloudServiceAgent::get_extra_header(); X-BBL-Device-ID (slicer_uuid) and OS version left out.
+    // BBLCloudServiceAgent::get_extra_header(); OS version left out.
     std::map<std::string, std::string> hdr{{"X-BBL-Client-Type", "slicer"}, {"X-BBL-Client-Name", "BambuStudio"},
                                            {"X-BBL-Client-Version", "02.08.01.55"}, {"X-BBL-OS-Type", "linux"},
                                            {"X-BBL-Language", "en"}};
+    if (!g.device_id.empty()) hdr["X-BBL-Device-ID"] = g.device_id;
     step(g.tag[0] == 'A' ? "[A] set_extra_http_header" : "[B] set_extra_http_header");
     LOG("[%s] set_extra_http_header -> %d", g.tag, api.set_extra_http_header(g.a, hdr));
+    after("set_extra_http_header");
     step(g.tag[0] == 'A' ? "[A] start" : "[B] start");
     LOG("[%s] start -> %d", g.tag, api.start(g.a));
+    after("start");
     return true;
 }
 
@@ -309,6 +357,92 @@ static std::vector<std::pair<std::string, std::string>> parse_devices(const std:
     return out;
 }
 
+static bool wait_until(int ms, const std::function<bool()>& done)
+{
+    for (int t = 0; t < ms && !done(); t += 100) pump_for(100);
+    return done();
+}
+
+// As the app does after sign-in: connect, list, subscribe, select, certificate.
+static bool go_online(Agent& g)
+{
+    Api& api = *g.api;
+    api.connect_server(g.a);
+    if (!wait_until(30000, [&] { return api.is_server_connected(g.a); })) { LOG("[%s] no server connection", g.tag); return false; }
+    unsigned code = 0; std::string body;
+    api.get_user_print_info(g.a, &code, &body);
+    const auto devs = parse_devices(body);
+    if (devs.empty()) { LOG("[%s] no printers, http=%u", g.tag, code); return false; }
+    std::vector<std::string> ids;
+    for (auto& d : devs) ids.push_back(d.first);
+    { std::lock_guard<std::mutex> lk(g.mtx); g.own_devs.insert(ids.begin(), ids.end()); g.dev = ids.front(); }
+    api.start_subscribe(g.a, "app");
+    api.set_user_selected_machine(g.a, g.dev);
+    api.add_subscribe(g.a, ids);
+    pump_for(1500);
+    // The app's first three queries; without them the plug-in answers "wait_info" and installs no certificate.
+    api.send_message(g.a, g.dev, R"({"pushing":{"command":"pushall","push_target":1,"sequence_id":"0","version":1}})", 0, 0);
+    api.send_message(g.a, g.dev, R"({"system":{"command":"get_access_code","sequence_id":"2"}})", 0, 0);
+    const int  sent  = api.send_message(g.a, g.dev, R"({"info":{"command":"get_version","sequence_id":"1"}})", 0, 0);
+    const bool known = wait_until(8000, [&] { std::lock_guard<std::mutex> lk(g.mtx); return !g.version.empty(); });
+    LOG("[%s] get_version sent=%d answered=%d", g.tag, sent, (int) known);
+    return true;
+}
+
+// Reads the stored calibrations (a signed query that changes nothing) and asks for a camera address.
+static void check(Agent& g, const char* stage)
+{
+    static int next_seq = 30000;
+    Api& api = *g.api;
+    const std::string seq = std::to_string(next_seq++);
+    int sent = -1;
+    // The app asks for the certificate every second; until it is there a signed message is not sent.
+    for (int i = 0; i < 12 && sent != 0; ++i) {
+        api.install_device_cert(g.a, g.dev, false);
+        pump_for(1000);
+        sent = api.send_message(g.a, g.dev, R"({"print":{"command":"extrusion_cali_get","filament_id":"","nozzle_diameter":"0.4","sequence_id":")" + seq + "\"}}", 0, 0);
+    }
+    // Shared: the answer may come after this returned.
+    auto camera = std::make_shared<std::string>();
+    std::string version;
+    { std::lock_guard<std::mutex> lk(g.mtx); version = g.version; }
+    const int asked = api.get_camera_url(g.a, g.dev + "|" + version + "|\"tutk\"", [camera](std::string url) {
+        const size_t code = url.rfind('[');
+        std::lock_guard<std::mutex> lk(g_dev_mtx);
+        *camera = url.rfind("bambu:///", 0) == 0 ? "ok" : code == std::string::npos ? "refused" : "refused " + url.substr(code); });
+    wait_until(10000, [&] { std::lock_guard<std::mutex> lk(g.mtx); return !camera->empty() && g.replies.count(seq); });
+    std::lock_guard<std::mutex> lk(g.mtx);
+    if (sent || asked) LOG("[%s] query rc=%d, camera rc=%d", g.tag, sent, asked);
+    LOG("CHECK %-34s [%s] dev=%s signed=%s camera=%s", stage, g.tag, tail4(g.dev).c_str(),
+        g.replies.count(seq) ? g.replies[seq].c_str() : "no answer", camera->empty() ? "no answer" : camera->c_str());
+}
+
+// Camera address only: quick, for finding the call that breaks the other account.
+static void check_camera(Agent& g, const char* stage)
+{
+    auto        camera = std::make_shared<std::string>();
+    std::string version;
+    { std::lock_guard<std::mutex> lk(g.mtx); version = g.version; }
+    g.api->get_camera_url(g.a, g.dev + "|" + version + "|\"tutk\"", [camera](std::string url) {
+        const size_t code = url.rfind('[');
+        std::lock_guard<std::mutex> lk(g_dev_mtx);
+        *camera = url.rfind("bambu:///", 0) == 0 ? "ok" : code == std::string::npos ? "refused" : "refused " + url.substr(code); });
+    wait_until(8000, [&] { std::lock_guard<std::mutex> lk(g.mtx); return !camera->empty(); });
+    std::lock_guard<std::mutex> lk(g.mtx);
+    LOG("CAMERA %-34s [%s] dev=%s %s", stage, g.tag, tail4(g.dev).c_str(), camera->empty() ? "no answer" : camera->c_str());
+}
+
+static bool install_cert(Agent& g)
+{
+    for (int i = 0; i < 12; ++i) {
+        g.api->install_device_cert(g.a, g.dev, false);
+        pump_for(1000);
+        std::lock_guard<std::mutex> lk(g.mtx);
+        if (g.cert) return true;
+    }
+    return false;
+}
+
 static void mkdirs(const std::string& d) { std::string cmd = "mkdir -p '" + d + "'"; if (system(cmd.c_str()) != 0) LOG("mkdir failed: %s", d.c_str()); }
 
 int main(int argc, char** argv)
@@ -319,9 +453,9 @@ int main(int argc, char** argv)
     if (argc < 2) { std::fprintf(stderr, "usage: %s smoke|run [options]\n", argv[0]); return 2; }
     const std::string mode = argv[1];
     std::string scratch = "/tmp/claude-1000/-home-jkosinka-Documents-Code-LynxSlicer/e653222d-6369-4bc8-9e13-25c516aac38a/scratchpad/bambu2";
-    std::string plugin, plugin_b, cfg_a, cfg_b, country = "US";
+    std::string plugin, plugin_b, cfg_a, cfg_b, id_a, id_b, country = "US";
     std::string cert_dir = "/home/jkosinka/Documents/Code/LynxSlicer/resources/cert";
-    int minutes = 5;
+    int minutes = 5, checks = 5;
     for (int i = 2; i + 1 < argc; i += 2) {
         std::string k = argv[i], v = argv[i + 1];
         if (k == "--plugin") plugin = v;
@@ -330,11 +464,73 @@ int main(int argc, char** argv)
         else if (k == "--config-a") cfg_a = v;
         else if (k == "--config-b") cfg_b = v;
         else if (k == "--minutes") minutes = std::atoi(v.c_str());
+        else if (k == "--device-id-a") id_a = v;
+        else if (k == "--device-id-b") id_b = v;
+        else if (k == "--checks") checks = std::atoi(v.c_str());
         else if (k == "--country") country = v;
         else if (k == "--cert-dir") cert_dir = v;
         else { std::fprintf(stderr, "unknown option %s\n", k.c_str()); return 2; }
     }
     if (plugin.empty()) plugin = scratch + "/plugin/libbambu_networking_02.08.04.so";
+    if (mode == "signed" || mode == "solo" || mode == "steps" || mode == "together") {
+        Agent A, B;
+        Api   apiA, apiB;
+        A.tag = "A"; B.tag = "B"; A.api = &apiA; B.api = &apiB;
+        A.country = B.country = country; A.config_dir = cfg_a; B.config_dir = cfg_b;
+        A.device_id = id_a; B.device_id = id_b;
+        A.log_dir = scratch + "/agentA-" + std::to_string(getpid()); B.log_dir = scratch + "/agentB-" + std::to_string(getpid());
+        mkdirs(A.log_dir); mkdirs(B.log_dir);
+        if (mode == "together") {
+            if (cfg_a.empty() || cfg_b.empty() || plugin_b.empty() || !apiA.load(plugin) || !apiB.load(plugin_b)) return 1;
+            A.a = apiA.create_agent(A.log_dir);
+            B.a = apiB.create_agent(B.log_dir);
+            if (!setup_agent(apiA, A, B, cert_dir) || !setup_agent(apiB, B, A, cert_dir)) return 1;
+            for (Agent* g : {&A, &B})
+                if (!go_online(*g) || !install_cert(*g)) LOG("CAMERA [%s] no certificate", g->tag);
+            for (int i = 0; i < 2; ++i) { check_camera(A, "agents created together"); check_camera(B, "agents created together"); }
+            std::fflush(stdout);
+            _exit(0);
+        }
+        if (cfg_a.empty() || !apiA.load(plugin) || !setup_agent(apiA, A, B, cert_dir) || !go_online(A)) return 1;
+        if (mode == "steps") {
+            if (!install_cert(A)) return 1;
+            check_camera(A, "alone");
+            if (cfg_b.empty() || plugin_b.empty() || !apiB.load(plugin_b)) return 1;
+            auto cwd = [] { char b[4096]; return std::string(getcwd(b, sizeof b) ? b : "?"); };
+            auto env = [] { std::set<std::string> e; for (char** v = environ; *v; ++v) e.insert(*v); return e; };
+            const std::string dir = cwd(); const auto vars = env();
+            if (!setup_agent(apiB, B, A, cert_dir, [&](const char* call) { pump_for(700); check_camera(A, call); })) return 1;
+            LOG("CAMERA working directory changed=%d", (int) (cwd() != dir));
+            for (const auto& v : env()) if (!vars.count(v)) LOG("CAMERA environment changed: %s", v.substr(0, v.find('=')).c_str());
+            pump_for(3000);
+            check_camera(A, "3 s after start");
+            if (go_online(B) && install_cert(B)) check_camera(B, "B online");
+            check_camera(A, "B online");
+        } else if (mode == "solo") {
+            for (int i = 0; i < checks; ++i) { check(A, "alone in its process"); pump_for(7000); }
+        } else {
+            check(A, "A alone");
+            if (cfg_b.empty() || plugin_b.empty() || !apiB.load(plugin_b)) return 1;
+            check(A, "B's library loaded");
+            if (!setup_agent(apiB, B, A, cert_dir)) return 1;
+            pump_for(2000);
+            check(A, "B started, not connected");
+            if (!go_online(B)) return 1;
+            check(A, "B connected and subscribed");
+            check(B, "B connected and subscribed");
+            check(A, "after B's certificate and query");
+            apiA.connect_server(A.a);
+            pump_for(3000);
+            check(A, "A connected again");
+            check(B, "A connected again");
+            teardown(apiB, B);
+            pump_for(2000);
+            check(A, "B destroyed");
+        }
+        teardown(apiA, A);
+        std::fflush(stdout);
+        _exit(0); // late plug-in callbacks must not meet destroyed locals
+    }
     if (mode != "smoke" && mode != "run") { std::fprintf(stderr, "unknown mode\n"); return 2; }
     if (mode == "run" && (cfg_a.empty() || cfg_b.empty() || cfg_a == cfg_b)) {
         std::fprintf(stderr, "run needs two different --config-a and --config-b\n"); return 2;
