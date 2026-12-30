@@ -1,0 +1,37 @@
+#!/bin/bash
+# Two Bambu cloud accounts in one process: ./test.sh login, then ./test.sh run [minutes].
+# Account A is the one signed in in LynxSlicer; account B gets a data folder of its own. The test only listens.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+app="$HOME/.local/opt/LynxSlicer"
+a="$HOME/.config/LynxSlicer"
+b="$HOME/.config/LynxSlicer-B"
+lib=libbambu_networking_02.08.04.so
+
+if pgrep -f "^$app/bin/orca-slicer" >/dev/null; then echo "Close LynxSlicer first." >&2; exit 1; fi
+[ -f "$a/plugins/$lib" ] || { echo "No $lib in $a/plugins; the plug-in's version changed." >&2; exit 1; }
+
+case "${1:-}" in
+login)
+    mkdir -p "$b"
+    cp -rn "$a/plugins" "$b/"
+    # The sign-in page's data (cookies) is kept per user, not per data folder: apart, or B may come up as A.
+    mkdir -p "$b/webdata" "$b/webcache"
+    echo "Sign in to Bambu account B, check that its printer shows up on the Device tab, then close the app."
+    XDG_DATA_HOME="$b/webdata" XDG_CACHE_HOME="$b/webcache" "$app/orca-slicer" --datadir "$b" >/dev/null 2>&1 || true
+    ;;
+smoke|run)
+    [ -x "$here/bambu_two_sessions" ] || "$here/build.sh"
+    t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+    mkdir "$t/1" "$t/2"
+    # Two file copies: one loaded library holds only one agent.
+    cp "$a/plugins/$lib" "$t/1/"; cp "$a/plugins/$lib" "$t/2/"
+    args=(--plugin "$t/1/$lib" --plugin-b "$t/2/$lib" --scratch "$t")
+    if [ "$1" = run ]; then
+        [ -f "$b/BambuNetworkEngine.conf" ] || { echo "Account B is not set up; run ./test.sh login first." >&2; exit 1; }
+        args+=(--config-a "$a" --config-b "$b" --minutes "${2:-10}")
+    fi
+    "$here/bambu_two_sessions" "$1" "${args[@]}"
+    ;;
+*) echo "usage: $0 login | smoke | run [minutes]" >&2; exit 2 ;;
+esac

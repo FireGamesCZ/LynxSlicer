@@ -287,12 +287,9 @@ rejected; Handy device sharing not available):
 - Test program `lynx/tools/bambu_two_sessions/` (build.sh; g++ only, not part of the app). Smoke result:
   one loaded .so gives the SAME agent twice; two file copies of the .so loaded from different paths give
   two independent agents (create/start/destroy clean, no anti-debug refusal). Not yet run logged in.
-- Next step needs the owner: create `~/.config/LynxSlicer-B` (copy `plugins/` from the main data dir),
-  start `lynxslicer --datadir ~/.config/LynxSlicer-B` once, log in to account B, close; then with the app
-  closed run `bambu_two_sessions run --config-a ~/.config/LynxSlicer --config-b ~/.config/LynxSlicer-B
-  --minutes 10 --plugin <copy1>/libbambu_networking_02.08.04.so --plugin-b <copy2>/libbambu_networking_02.08.04.so`
-  (copies of `~/.config/LynxSlicer/plugins/libbambu_networking_02.08.04.so` in two different folders).
-  It only listens (no commands); read `RESULT wrong_agent` and the per-minute counts.
+- Next step needs the owner: with the app closed, `lynx/tools/bambu_two_sessions/test.sh login` (signs account B in,
+  in `~/.config/LynxSlicer-B`, with its own browser data, since the sign-in page's cookies are shared between data
+  folders), then `test.sh run` (10 minutes; it only listens). Read `RESULT wrong_agent` and the per-minute counts.
 - If it passes: about 4-6 weeks to turn the singleton into one agent per account (wrappers, DeviceManager
   keyed by account, multi-account login UI, Monitor/SendJob routing); fragile across plugin updates.
   Never patch the closed plugin.
