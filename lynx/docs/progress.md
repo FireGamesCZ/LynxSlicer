@@ -96,8 +96,10 @@ Last updated: 2026-12-22.
   `MESA_SHADER_CACHE_DISABLE=true` and the harness on headless KWin with `GDK_BACKEND=wayland`; through XWayland,
   the harness's default, zink draws an empty canvas. `ZINK_DISABLE_OVERRIDE=1` runs on NVIDIA's own GL.
 - Window identity on Linux: `SetClassName("lynxslicer")` (`GUI_App::init_app_config`) sets the Wayland app id, and
-  the .desktop files' `StartupWMClass` matches it. The default was the binary's name, `orca-slicer`, the same as
-  OrcaSlicer's, so KDE showed the Flatpak OrcaSlicer's name and icon. The program name stays `orca-slicer`: WebKit
+  the entry `install-local.sh` writes is named after it (`lynxslicer.desktop`). The default was the binary's name,
+  `orca-slicer`, the same as OrcaSlicer's, so KDE showed the Flatpak OrcaSlicer's name and icon. KDE also matches the
+  program's file name, so that entry keeps `StartupWMClass=orca-slicer`; with `lynxslicer` there OrcaSlicer's still won
+  (checked with KDE's own TasksModel in a nested KWin). The packaged entries have the window id. The program name stays `orca-slicer`: WebKit
   keeps the web pages' data under it (`~/.local/share/orca-slicer`).
 - Main tab events: wx calls the last bound handler first, and Plater's PAGE_CHANGING handler does not pass
   the event on, so ours is bound after `new Plater` and only validates there (it can veto); what leaving a

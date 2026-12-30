@@ -20,6 +20,9 @@ rsync -a --delete "$src/" "$dest/"
 ln -sf "$dest/orca-slicer" "$HOME/.local/bin/lynxslicer"
 cp "$repo/resources/images/OrcaSlicer.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/lynxslicer.svg"
 
+# StartupWMClass is the program's file name, not the app's window id (lynxslicer): KDE matches either one, so an installed
+# OrcaSlicer, whose entry has the file name, won over an entry with only the id. With both matching, KDE takes the entry
+# whose file name is the window id, this one.
 cat > "$HOME/.local/share/applications/lynxslicer.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -31,7 +34,7 @@ Icon=lynxslicer
 Terminal=false
 Categories=Graphics;3DGraphics;Engineering;
 MimeType=model/stl;model/3mf;application/vnd.ms-3mfdocument;application/prs.wavefront-obj;application/x-amf;
-StartupWMClass=lynxslicer
+StartupWMClass=orca-slicer
 EOF
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 # Refresh the icon caches, or menus keep a stale one (written by any other app) that lacks lynxslicer.
