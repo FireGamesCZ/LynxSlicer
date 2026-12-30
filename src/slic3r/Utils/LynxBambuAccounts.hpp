@@ -1,7 +1,7 @@
 #pragma once
 
 // LynxSlicer: extra Bambu cloud accounts, which cannot print, take files or bind yet. Each folder data_dir/bambu_accounts/<n> that holds
-// a plug-in login is one account with its own copy of the network plug-in.
+// a plug-in login is one account with its own copy of the network plug-in, run by a LynxBambuHelper.
 
 #include "BBLPrinterAgent.hpp"
 #include "CloudProvider.hpp"
@@ -74,6 +74,9 @@ public:
         std::function<std::set<std::string>()> lan_printers;
         std::vector<std::chrono::milliseconds> retry_delays{std::chrono::seconds(5), std::chrono::seconds(15),
                                                             std::chrono::seconds(60)}; // after a failed list request
+        // The command that runs an account's plug-in in a process of its own. Empty loads it into this one, which
+        // is for tests: two real agents in one process break each other.
+        std::vector<std::string> helper;
     };
 
     // Leaked on purpose: a plug-in must not be unloaded during static destruction.
@@ -86,6 +89,7 @@ public:
 
     // One more instance of the network plug-in, loaded from library. Null when it does not load.
     static PluginPtr load_instance(const std::string& library, const std::string& version);
+    static PluginPtr empty_instance(); // for LynxBambuHelper::attach()
 
     // Starts every account found under config.data_dir, without connecting it. Without any, nothing is
     // loaded or created.

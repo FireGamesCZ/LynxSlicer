@@ -960,6 +960,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/BBLNetworkPlugin.hpp
     Utils/LynxBambuAccounts.cpp
     Utils/LynxBambuAccounts.hpp
+    Utils/LynxBambuHelper.cpp
+    Utils/LynxBambuHelper.hpp
     Utils/LynxBambuRouting.hpp
     Utils/OrcaMqttConnection.cpp
     Utils/OrcaMqttConnection.hpp

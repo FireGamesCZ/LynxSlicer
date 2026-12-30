@@ -2,9 +2,12 @@
 // through lynx_fake_calls(). The device list is <config dir>/devices.json; no file means the request fails.
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <ios>
+#include <iostream>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -35,10 +38,13 @@ int                               g_list_requests;
 // Read when the library is loaded, so a copy loaded later can report another version than the first.
 const std::string                 g_version = std::getenv("LYNX_FAKE_VERSION") ? std::getenv("LYNX_FAKE_VERSION") : "02.08.04.00";
 
+// <config dir>/calls, when it exists, gets every call too: for a test that is in another process.
 int record(const std::string& call)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_calls.push_back(call);
+    if (std::ifstream(g_config_dir + "/calls"))
+        std::ofstream(g_config_dir + "/calls", std::ios::app) << call << std::endl;
     return 0;
 }
 
@@ -105,11 +111,34 @@ FAKE int bambu_network_refresh_connection(void*)
 }
 
 FAKE std::string bambu_network_get_version() { return g_version; }
-FAKE void* bambu_network_create_agent(std::string) { return &g_agent; }
-FAKE int bambu_network_destroy_agent(void*) { return 0; }
+FAKE void* bambu_network_create_agent(std::string)
+{
+    std::cout << "use_count = 4" << std::endl; // as the real one
+    return &g_agent;
+}
+FAKE int bambu_network_destroy_agent(void*)
+{
+    if (std::ifstream(g_config_dir + "/hang_exit"))
+        std::this_thread::sleep_for(std::chrono::hours(1));
+    return 0;
+}
+// <config dir>/hang_start, once: the next start works.
+FAKE int bambu_network_start(void*)
+{
+    if (std::remove((g_config_dir + "/hang_start").c_str()) == 0)
+        std::this_thread::sleep_for(std::chrono::hours(1));
+    return 0;
+}
 FAKE int bambu_network_set_config_dir(void*, std::string dir) { g_config_dir = dir; return 0; }
 FAKE int bambu_network_set_on_server_connected_fn(void*, std::function<void(int, int)> fn) { g_server_connected = fn; return 0; }
-FAKE int bambu_network_connect_server(void*) { return record("connect_server"); }
+FAKE int bambu_network_connect_server(void*)
+{
+    record("connect_server");
+    // <config dir>/auto_connect connects at once.
+    if (std::ifstream(g_config_dir + "/auto_connect") && g_server_connected)
+        g_server_connected(0, 0);
+    return 0;
+}
 FAKE int bambu_network_start_subscribe(void*, std::string module)
 {
     // <config dir>/slow_subscribe keeps the caller here before the call counts.
@@ -121,7 +150,17 @@ FAKE int bambu_network_stop_subscribe(void*, std::string module) { return record
 FAKE int bambu_network_add_subscribe(void*, std::vector<std::string> list) { return record("add_subscribe " + join(list)); }
 FAKE int bambu_network_del_subscribe(void*, std::vector<std::string> list) { return record("del_subscribe " + join(list)); }
 FAKE void bambu_network_enable_multi_machine(void*, bool) { record("enable_multi_machine"); }
-FAKE int bambu_network_send_message(void*, std::string dev_id, std::string json, int, int) { return record("send_message " + dev_id + " " + json); }
+FAKE int bambu_network_send_message(void*, std::string dev_id, std::string json, int qos, int flag)
+{
+    record("send_message " + dev_id + " " + json + (qos || flag ? " " + std::to_string(qos) + "/" + std::to_string(flag) : ""));
+    if (json == "crash")
+        std::_Exit(3);
+    if (json == "hang")
+        std::this_thread::sleep_for(std::chrono::hours(1));
+    if (json == "echo" && g_message)
+        g_message(dev_id, std::string("bytes \xff\x00 kept", 13));
+    return 0;
+}
 FAKE int bambu_network_send_message_to_printer(void*, std::string dev_id, std::string, int, int) { return record("send_message_to_printer " + dev_id); }
 FAKE int bambu_network_set_on_message_fn(void*, std::function<void(std::string, std::string)> fn) { g_message = fn; return 0; }
 FAKE void lynx_fake_message(const std::string& dev_id, const std::string& msg)
@@ -178,7 +217,15 @@ FAKE int bambu_network_get_camera_url(void*, std::string dev_id, std::function<v
 }
 FAKE void lynx_fake_late_camera_url() { g_camera_url("late"); }
 FAKE int bambu_network_get_printer_firmware(void*, std::string dev_id, unsigned*, std::string*) { return record("get_printer_firmware " + dev_id); }
-FAKE int bambu_network_get_hms_snapshot(void*, std::string& dev_id, std::string& file, std::function<void(std::string, int)>) { return record("get_hms_snapshot " + dev_id + " " + file); }
+FAKE int bambu_network_get_hms_snapshot(void*, std::string& dev_id, std::string& file, std::function<void(std::string, int)> callback)
+{
+    record("get_hms_snapshot " + dev_id + " " + file);
+    if (file == "refused")
+        return -1;
+    if (file == "image" && callback)
+        callback(std::string("\x89\x00\xff", 3), 200);
+    return 0;
+}
 FAKE int bambu_network_get_subtask_info(void*, std::string id, std::string*, unsigned int*, std::string*) { return record("get_subtask_info " + id); }
 
 // The calls an extra account must never receive. Their arguments are not looked at, so the parameter

@@ -20,6 +20,8 @@
 #include "WebUserLoginDialog.hpp"
 #include "WebViewDialog.hpp"
 #include "slic3r/Utils/LynxBambuAccounts.hpp" // LynxSlicer
+#include "slic3r/Utils/LynxBambuHelper.hpp" // LynxSlicer
+#include <boost/dll/runtime_symbol_info.hpp> // LynxSlicer
 #include "slic3r/Utils/BBLCloudServiceAgent.hpp"
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -4441,6 +4443,7 @@ bool GUI_App::on_init_network(bool try_backup)
                         ids.insert(id);
                 return ids;
             };
+            accounts.helper = {boost::dll::program_location().string(), LynxBambuHelper::ARGUMENT};
             LynxBambuAccounts::instance().start(plugin, accounts);
         }
     }

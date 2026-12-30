@@ -172,6 +172,7 @@ using json = nlohmann::json;
     #include "slic3r/GUI/CommandCatalog.hpp"
     #include "slic3r/GUI/GUI_Init.hpp"
     #include "slic3r/GUI/Mcp/McpStdioBridge.hpp"
+#include "slic3r/Utils/LynxBambuHelper.hpp" // LynxSlicer
     #include "slic3r/GUI/NativeCommands.hpp"
     // BBLPrinterAgent::from_orca_filament_id(); the map and its lookups live in libslic3r_gui,
     // which only a SLIC3R_GUI build links (see target_link_libraries(OrcaSlicer libslic3r_gui)
@@ -1223,6 +1224,9 @@ int CLI::run(int argc, char **argv)
     save_main_thread_id();
 
 #ifdef SLIC3R_GUI
+    // LynxSlicer: the hidden process of an extra Bambu account
+    if (argc == 2 && std::strcmp(argv[1], Slic3r::LynxBambuHelper::ARGUMENT) == 0)
+        return Slic3r::LynxBambuHelper::run_process();
     // The stdio bridge is a plain pipe to a running GUI instance; it needs none of the setup below.
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--mcp-stdio") == 0)

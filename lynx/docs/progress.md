@@ -311,9 +311,11 @@ rejected; Handy device sharing not available):
   Reproduce with `lynx/tools/bambu_two_sessions/test.sh signed`; the test needs `pushall` and `get_access_code` after
   connecting, else the plug-in only says `wait_info`. In the test tool signed queries fail even alone (`0502-400A`),
   so only its camera result counts.
-- Next, step 2b: each extra account's plug-in runs in a hidden helper process (the app's own binary), and the account
-  layer talks to it instead of a library copy. Until then keep no folder in `bambu_accounts/`: with one, the main
-  account's camera and signed commands are refused. `71f5986954` stays unpushed until 2b works on both real printers.
+- Step 2b: each extra account's plug-in runs in a hidden helper process, `LynxBambuHelper` (the app's own binary with
+  `--lynx-bambu-account`, CBOR over stdin/stdout). It fills a `BBLNetworkPlugin`'s function table, so the agents and the
+  routing are unchanged. A dead or hung helper is replaced; it ends with the app's pipe. Reviewed (2 rounds). By hand on
+  2026-12-30 with both accounts: both cameras, light and the signed `extrusion_cali_get` work on both printers. Not run
+  on Windows or macOS.
 
 Working rules learned this session: builds as `nice -n 19 ionice -c3 cmake --build build --config
 Release --target OrcaSlicer -- -j 8`, one at a time (a -j 12 + LTO build froze the desktop); GUI tests

@@ -18,6 +18,7 @@
 namespace Slic3r {
 
 class LynxBambuAccounts; // LynxSlicer
+class LynxBambuHelper;   // LynxSlicer
 
 // ============================================================================
 // Function Pointer Types (copied from NetworkAgent.hpp)
@@ -436,6 +437,7 @@ private:
     static BBLNetworkPlugin* s_instance;
 
     friend class LynxBambuAccounts; // LynxSlicer: creates one more instance per extra account
+    friend class LynxBambuHelper;   // LynxSlicer: sets functions that forward to another process
 
     BBLNetworkPlugin();
     ~BBLNetworkPlugin();

@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
+#include <wx/app.h> // LynxSlicer
 #include <wx/utils.h>
 #include <vector>
 #include "libslic3r/AppConfig.hpp"
@@ -856,7 +857,7 @@ int BBLCloudServiceAgent::set_extra_http_header()
     auto  agent  = plugin.get_agent();
 
     auto func = plugin.get_set_extra_http_header();
-    if (func && agent) {
+    if (func && agent && wxApp::GetInstance()) { // LynxSlicer: the headers are the app's, unit tests have none
         auto extra_headers = get_extra_header();
         return func(agent, extra_headers);
     }

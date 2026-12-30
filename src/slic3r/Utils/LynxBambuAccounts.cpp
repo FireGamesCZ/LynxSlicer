@@ -2,6 +2,7 @@
 
 #include "BBLCloudServiceAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
+#include "LynxBambuHelper.hpp"
 #include "libslic3r/Utils.hpp" // ScopeGuard
 
 #include <algorithm>
@@ -145,6 +146,8 @@ OnMessageFn LynxBambuAccounts::guard_messages(OnMessageFn fn, std::shared_ptr<Li
     };
 }
 
+LynxBambuAccounts::PluginPtr LynxBambuAccounts::empty_instance() { return PluginPtr(new BBLNetworkPlugin()); }
+
 LynxBambuAccounts::PluginPtr LynxBambuAccounts::load_instance(const std::string& library, const std::string& version)
 {
     PluginPtr plugin(new BBLNetworkPlugin());
@@ -196,12 +199,23 @@ std::shared_ptr<LynxBambuAccounts::Account> LynxBambuAccounts::start_account(
 
     auto account    = std::make_shared<Account>();
     account->index  = index;
-    account->plugin = load_instance(refresh_library_copy(folder, primary.library_path()), primary.get_version());
+    const std::string library = refresh_library_copy(folder, primary.library_path());
+    if (!config.helper.empty()) {
+        LynxBambuHelper::Options options;
+        options.command = config.helper;
+        options.library = library;
+        options.version = primary.get_version(); // the helper refuses another one
+        options.folder  = folder;
+        options.online  = [this] { return m_online.load(); };
+        account->plugin = empty_instance();
+        LynxBambuHelper::attach(*account->plugin, std::move(options));
+    } else
+        account->plugin = load_instance(library, primary.get_version());
     if (!account->plugin) {
         BOOST_LOG_TRIVIAL(warning) << "Bambu account " << index << " skipped: its copy of the plug-in does not load";
         return nullptr;
     }
-    if (const std::string version = account->plugin->get_version(); version != primary.get_version()) {
+    if (const std::string version = account->plugin->get_version(); config.helper.empty() && version != primary.get_version()) {
         BOOST_LOG_TRIVIAL(warning) << "Bambu account " << index << " skipped: plug-in version " << version
                                    << " differs from the main account's " << primary.get_version();
         return nullptr;
@@ -677,7 +691,7 @@ int LynxBambuAccounts::select(const std::string& dev_id, const std::function<int
         return select_primary(dev_id); // an empty dev_id is the primary's alone: extras keep streaming
     const auto extra  = account(index);
     const int  result = extra ? extra->printer->set_user_selected_machine(dev_id) : BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
-    if (result == 0) {
+    if (extra) { // also when it failed: an account whose helper starts again selects it then
         std::lock_guard<std::mutex> lock(m_mutex);
         if (LynxBambu::owner_of(m_owners, dev_id) == index) // not handed to LAN meanwhile
             m_selected = dev_id;
