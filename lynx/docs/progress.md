@@ -288,7 +288,7 @@ rejected; Handy device sharing not available):
   one loaded .so gives the SAME agent twice; two file copies of the .so loaded from different paths give
   two independent agents (create/start/destroy clean, no anti-debug refusal). Not yet run logged in.
 - Signed in, 2026-12-30: passed. `lynx/tools/bambu_two_sessions/test.sh login`, then `run` (10 minutes): both accounts
-  signed in and connected to the cloud in one process, each listed and followed its own printer (P1S, X1-class; about
+  signed in and connected to the cloud in one process, each listed and followed its own printer (about
   298 messages each), `wrong_agent` 0 for both, clean shutdown. The plug-in needs `SSL_CERT_FILE` for HTTPS (`rc=-11,
   http=0` without it); the app sets it. The sign-in page's cookies are shared between data folders, so account B signs
   in with its own `XDG_DATA_HOME`; the app will need the same separation. Not tested: hours of running and token
