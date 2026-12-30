@@ -206,7 +206,7 @@ private:
 };
 
 // The "bbl" printer agent: the primary's calls go as before, calls for an extra's printer go to that
-// account, or are refused when they start a print, use LAN or bind.
+// account, or are refused when they use LAN or bind.
 class LynxBambuPrinterAgent final : public BBLPrinterAgent
 {
 public:

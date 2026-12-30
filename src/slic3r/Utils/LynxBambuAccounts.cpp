@@ -826,8 +826,6 @@ int LynxBambuPrinterAgent::send_message(std::string dev_id, std::string json_str
         return REFUSED;
     if (!index)
         return BBLPrinterAgent::send_message(std::move(dev_id), std::move(json_str), qos, flag);
-    if (!LynxBambu::is_control_message(json_str))
-        return REFUSED;
     const auto account = m_accounts.account(index);
     return account ? account->printer->send_message(std::move(dev_id), std::move(json_str), qos, flag) : REFUSED;
 }
@@ -936,6 +934,10 @@ int LynxBambuPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
 
 int LynxBambuPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
+    if (const int index = m_accounts.owner(params.dev_id)) {
+        const auto account = m_accounts.account(index);
+        return account ? account->printer->start_print(std::move(params), update_fn, cancel_fn, wait_fn) : REFUSED;
+    }
     return m_accounts.cloud_refused(params.dev_id) ? REFUSED : BBLPrinterAgent::start_print(std::move(params), update_fn, cancel_fn, wait_fn);
 }
 
@@ -958,6 +960,10 @@ int LynxBambuPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 int LynxBambuPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
+    if (const int index = m_accounts.owner(params.dev_id)) {
+        const auto account = m_accounts.account(index);
+        return account ? account->printer->start_sdcard_print(std::move(params), update_fn, cancel_fn) : REFUSED;
+    }
     return m_accounts.cloud_refused(params.dev_id) ? REFUSED : BBLPrinterAgent::start_sdcard_print(std::move(params), update_fn, cancel_fn);
 }
 

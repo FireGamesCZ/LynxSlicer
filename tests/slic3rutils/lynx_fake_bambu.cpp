@@ -1,6 +1,8 @@
 // LynxSlicer: a stand-in for the Bambu network plug-in. Every call is recorded in memory and read back
 // through lynx_fake_calls(). The device list is <config dir>/devices.json; no file means the request fails.
 
+#include "slic3r/Utils/bambu_networking.hpp"
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -228,13 +230,39 @@ FAKE int bambu_network_get_hms_snapshot(void*, std::string& dev_id, std::string&
 }
 FAKE int bambu_network_get_subtask_info(void*, std::string id, std::string*, unsigned int*, std::string*) { return record("get_subtask_info " + id); }
 
+// What a print does is its project_name.
+FAKE int bambu_network_start_print(void*, Slic3r::PrintParams params, Slic3r::OnUpdateStatusFn update, Slic3r::WasCancelledFn cancel, Slic3r::OnWaitFn wait)
+{
+    record("start_print " + params.dev_id);
+    if (params.project_name == "all fields")
+        record(params.queue_plate_id + (params.try_emmc_print ? " emmc " : " ") + std::to_string(params.extruder_cali_manual_mode) + " " + params.filename);
+    if (params.project_name == "report") {
+        update(1, 50, "half");
+        const bool go_on = wait(3, "job");
+        update(5, 0, cancel() ? "cancelled" : go_on ? "go on" : "stop");
+    }
+    if (params.project_name == "until cancelled") {
+        update(1, 1, "");
+        while (!cancel())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return BAMBU_NETWORK_ERR_CANCELED;
+    }
+    if (params.project_name == "hang")
+        std::this_thread::sleep_for(std::chrono::hours(1));
+    if (params.project_name == "crash")
+        std::_Exit(3);
+    return 0;
+}
+FAKE int bambu_network_start_sdcard_print(void*, Slic3r::PrintParams params, Slic3r::OnUpdateStatusFn, Slic3r::WasCancelledFn)
+{
+    return record("start_sdcard_print " + params.dev_id);
+}
+
 // The calls an extra account must never receive. Their arguments are not looked at, so the parameter
 // lists are left out; a call that gets through is still recorded.
-FAKE int bambu_network_start_print(void*) { return record("start_print"); }
 FAKE int bambu_network_start_local_print_with_record(void*) { return record("start_local_print_with_record"); }
 FAKE int bambu_network_start_send_gcode_to_sdcard(void*) { return record("start_send_gcode_to_sdcard"); }
 FAKE int bambu_network_start_local_print(void*) { return record("start_local_print"); }
-FAKE int bambu_network_start_sdcard_print(void*) { return record("start_sdcard_print"); }
 FAKE int bambu_network_connect_printer(void*) { return record("connect_printer"); }
 FAKE int bambu_network_bind(void*) { return record("bind"); }
 FAKE int bambu_network_unbind(void*, std::string) { return record("unbind"); }

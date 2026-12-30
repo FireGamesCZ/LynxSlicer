@@ -299,9 +299,11 @@ rejected; Handy device sharing not available):
   `docs/superpowers/multi-account-plan.md`): done; the owner sees both real printers in the app (2026-12-30).
 - Step 2 (control and camera): commands, device certificate, camera and file URLs, error snapshots, rename and task
   lookup go through the printer's own account; reviewed (2 rounds), tests pass against the fake plug-in; light,
-  signed query and camera work on account B's real printer, but see the next point. Still refused for an extra's printer: anything that starts a print or sends a file (step 3),
-  unbind, model ratings (they would be sent as the main account). Known until step 3: the calibration wizard shows a
-  refused calibration print as running, and Send to Printer blames the network.
+  signed query and camera work on account B's real printer, but see the next point.
+- Step 3 (printing): `start_print` and `start_sdcard_print` go through the account the printer belongs to; for an extra
+  that is its helper process. A print is never repeated by itself, also when the helper dies. Send to Printer uses the
+  cloud tunnel. Still refused for an extra's printer: LAN printing and upload, bind, unbind, model ratings (they would
+  be sent as the main account). Tests pass against the fake plug-in; not yet tried on account B's real printer.
 
 - Two agents in one process do not work fully (2026-12-30): only the agent created last can ask for a camera address or
   send accepted signed commands; `create_agent` in the second library copy is enough to break the first (camera 403,

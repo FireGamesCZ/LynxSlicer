@@ -1,6 +1,7 @@
 #include "LynxBambuHelper.hpp"
 
 #include "BBLNetworkPlugin.hpp"
+#include "BBLPrinterAgent.hpp"
 #include "BoostProcessCompat.hpp"
 #include "LynxBambuAccounts.hpp"
 #include "Http.hpp"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -24,6 +26,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <boost/log/trivial.hpp>
@@ -51,6 +54,8 @@ using Lock = std::unique_lock<std::mutex>;
 // A message is its length in 4 bytes, low byte first, then CBOR: unlike JSON text it carries any bytes.
 // app -> helper: {setup: [[name, args]...], library, version, folder} first, then {id, fn, args}; id 0 wants no answer
 // helper -> app: {ready, why}, {id, r: {rc, ...}}, {ev, args}
+// A print is a call too. Until its answer the helper sends {ev: "job", args: [id, "update" or "wait", ...]}, and
+// the app posts job_waited [id, go on] and job_cancel [id].
 constexpr std::uint32_t MAX_MESSAGE = 64u << 20;
 
 std::string encode(const json& message)
@@ -95,6 +100,42 @@ std::optional<json> decode(const std::function<int(char*, int)>& read)
     if (!message.is_object())
         return std::nullopt;
     return message;
+}
+
+// Every member of PrintParams, in order. Does not compile when one is added or removed.
+template<class Params> auto fields(Params& params)
+{
+    auto& [dev_id, task_name, project_name, preset_name, filename, config_filename, plate_index, ftp_folder,
+           ftp_file, ftp_file_md5, nozzle_mapping, ams_mapping, ams_mapping2, ams_mapping_info, nozzles_info,
+           connection_type, comments, origin_profile_id, stl_design_id, origin_model_id, print_type, dst_file,
+           dev_name, dev_ip, use_ssl_for_ftp, use_ssl_for_mqtt, username, password, task_bed_leveling,
+           task_flow_cali, task_vibration_cali, task_layer_inspect, task_record_timelapse,
+           task_timelapse_use_internal, task_use_ams, task_bed_type, extra_options, auto_bed_leveling,
+           auto_flow_cali, auto_offset_cali, extruder_cali_manual_mode, task_ext_change_assist, try_emmc_print,
+           svc_context, slicer_uid, queue_plate_id] = params;
+    return std::tie(dev_id, task_name, project_name, preset_name, filename, config_filename, plate_index, ftp_folder,
+                    ftp_file, ftp_file_md5, nozzle_mapping, ams_mapping, ams_mapping2, ams_mapping_info, nozzles_info,
+                    connection_type, comments, origin_profile_id, stl_design_id, origin_model_id, print_type, dst_file,
+                    dev_name, dev_ip, use_ssl_for_ftp, use_ssl_for_mqtt, username, password, task_bed_leveling,
+                    task_flow_cali, task_vibration_cali, task_layer_inspect, task_record_timelapse,
+                    task_timelapse_use_internal, task_use_ams, task_bed_type, extra_options, auto_bed_leveling,
+                    auto_flow_cali, auto_offset_cali, extruder_cali_manual_mode, task_ext_change_assist, try_emmc_print,
+                    svc_context, slicer_uid, queue_plate_id);
+}
+
+json to_json(const PrintParams& params)
+{
+    json list = json::array();
+    std::apply([&list](const auto&... field) { (list.push_back(json(field)), ...); }, fields(params));
+    return list;
+}
+
+PrintParams print_params(const json& list)
+{
+    PrintParams params{};
+    std::size_t i = 0;
+    std::apply([&list, &i](auto&... field) { (list.at(i++).get_to(field), ...); }, fields(params));
+    return params;
 }
 
 // ---------------------------------------------------------------------------------------------- the app's side
@@ -203,7 +244,7 @@ public:
         json       answer  = it != m_pending.end() && it->second ? std::move(*it->second) : json::object();
         if (it != m_pending.end())
             m_pending.erase(it);
-        const bool hung = !in_time && ++m_unanswered >= 3;
+        const bool hung = !in_time && ++m_unanswered >= 3 && m_jobs.empty(); // a print being sent is not cut off
         lock.unlock();
         if (!in_time)
             BOOST_LOG_TRIVIAL(warning) << "Bambu helper: no answer to " << fn;
@@ -212,6 +253,78 @@ public:
             kill();
         }
         return answer;
+    }
+
+    // Starts a print and returns when the plug-in is done with it. The three functions are called on this thread
+    // only, as they may use the caller's locals. Never repeated: a print the helper died with may have started.
+    int print(const std::string& fn, const PrintParams& params, const OnUpdateStatusFn& update, const WasCancelledFn& cancel, const OnWaitFn& wait)
+    {
+        if (cancel && cancel())
+            return BAMBU_NETWORK_ERR_CANCELED;
+        const json args = to_json(params);
+        Lock       lock(m_mutex);
+        if (!m_ready)
+            return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
+        const std::uint64_t id = ++m_last_id;
+        m_pending[id];
+        auto& events = m_jobs[id];
+        ++m_uncancelled;
+        enqueue({{"id", id}, {"fn", fn}, {"args", json::array({args, id})}});
+
+        std::optional<std::chrono::steady_clock::time_point> cancelled;
+        const auto over = [this, id] {
+            const auto it = m_pending.find(id);
+            return it == m_pending.end() || it->second.has_value();
+        };
+        for (;;) {
+            m_wake.wait_for(lock, std::chrono::milliseconds(50), [&] { return !events.empty() || over(); });
+            if (events.empty() && over())
+                break;
+            const json event = events.empty() ? json() : std::move(events.front());
+            if (!events.empty())
+                events.pop_front();
+            lock.unlock();
+            bool go_on = true, stop = false;
+            try {
+                if (!event.is_null() && event.at(1) == "update" && update)
+                    update(event.at(2).get<int>(), event.at(3).get<int>(), event.at(4).get<std::string>());
+                if (!event.is_null() && event.at(1) == "wait" && wait)
+                    go_on = wait(event.at(2).get<int>(), event.at(3).get<std::string>());
+                stop = !cancelled && cancel && cancel();
+            } catch (const std::exception& e) {
+                go_on = false;
+                BOOST_LOG_TRIVIAL(error) << "Bambu helper: " << e.what();
+            }
+            lock.lock();
+            // Not while the helper sends a print that nobody cancelled.
+            if (cancelled && m_uncancelled == 0 && std::chrono::steady_clock::now() - *cancelled > m_options.slow_limit) {
+                BOOST_LOG_TRIVIAL(error) << "Bambu helper does not cancel a print, ended";
+                lock.unlock();
+                kill();
+                lock.lock();
+            }
+            if (stop) {
+                cancelled = std::chrono::steady_clock::now();
+                --m_uncancelled;
+            }
+            if (over())
+                continue;
+            if (stop) // before the answer to a wait: the plug-in goes on after that one
+                post("job_cancel", json::array({id}));
+            if (!event.is_null() && event.at(1) == "wait")
+                post("job_waited", json::array({id, go_on}));
+        }
+        const auto it     = m_pending.find(id);
+        const bool gone   = it == m_pending.end();
+        const json answer = gone ? json::object() : std::move(*it->second);
+        if (!gone)
+            m_pending.erase(it);
+        m_jobs.erase(id);
+        if (!cancelled)
+            --m_uncancelled;
+        if (gone)
+            BOOST_LOG_TRIVIAL(error) << "Bambu helper ended during a print";
+        return answer.value("rc", cancelled ? BAMBU_NETWORK_ERR_CANCELED : BAMBU_NETWORK_ERR_SEND_MSG_FAILED);
     }
 
     // A call whose answer comes later through done, once; with an empty array when it fails or the helper is
@@ -450,6 +563,12 @@ private:
             return true;
         }
         Lock lock(m_mutex);
+        if (name == "job") {
+            if (const auto it = m_jobs.find(args.at(0).get<std::uint64_t>()); it != m_jobs.end())
+                it->second.push_back(std::move(args));
+            m_wake.notify_all();
+            return true;
+        }
         event(name, std::move(args));
         return true;
     }
@@ -515,6 +634,8 @@ private:
     std::map<std::string, std::function<void(const json&)>> m_handlers;
     std::map<std::uint64_t, std::optional<json>>          m_pending;
     std::map<std::uint64_t, std::function<void(const json&)>> m_callbacks;
+    std::map<std::uint64_t, std::deque<json>>             m_jobs; // what the prints being sent report
+    int                                                   m_uncancelled{0}; // of m_jobs
     std::deque<std::string>                               m_out;
     std::deque<std::function<void()>>                     m_events;
     GetCountryCodeFn                                      m_country;
@@ -592,6 +713,8 @@ public:
                 while (const auto message = decode(read))
                     // One thread each: a slow request must not hold up the others.
                 {
+                    if (job_message(*message))
+                        continue;
                     {
                         std::lock_guard<std::mutex> lock(m_mutex);
                         ++m_running;
@@ -716,6 +839,62 @@ private:
         m_country = code.get<std::string>();
     }
 
+    struct Job
+    {
+        std::atomic<bool>   cancelled{false};
+        std::optional<bool> go_on; // the app's answer to a wait
+    };
+
+    // On the reading thread, so a cancel is neither lost before its print starts nor overtaken by what follows it.
+    // True when nothing is left to do for the message.
+    bool job_message(const json& message)
+    {
+        const std::string name = message.at("fn").get<std::string>();
+        const json&       a    = message.at("args");
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (name == "start_print" || name == "start_sdcard_print")
+            m_jobs[a.at(1).get<std::uint64_t>()] = std::make_shared<Job>();
+        if (name != "job_cancel" && name != "job_waited")
+            return false;
+        if (const auto it = m_jobs.find(a.at(0).get<std::uint64_t>()); it != m_jobs.end()) {
+            if (name == "job_cancel")
+                it->second->cancelled = true;
+            else
+                it->second->go_on = a.at(1).get<bool>();
+        }
+        m_wake.notify_all();
+        return true;
+    }
+
+    json print(const std::string& name, const PrintParams& params, const json& id)
+    {
+        std::shared_ptr<Job> job;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            job = m_jobs.at(id.get<std::uint64_t>());
+        }
+        const OnUpdateStatusFn update = [this, id](int stage, int code, std::string info) {
+            event("job", json::array({id, "update", stage, code, info}));
+        };
+        const WasCancelledFn cancel = [job] { return job->cancelled.load(); };
+        const OnWaitFn       wait   = [this, id, job](int state, std::string info) {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                job->go_on.reset();
+            }
+            event("job", json::array({id, "wait", state, info}));
+            Lock lock(m_mutex);
+            m_wake.wait(lock, [&job] { return job->go_on.has_value(); });
+            return *job->go_on;
+        };
+        BBLPrinterAgent agent(m_plugin.get()); // knows how each plug-in version takes the parameters
+        const int       rc = name == "start_print" ? agent.start_print(params, update, cancel, wait) :
+                                                     agent.start_sdcard_print(params, update, cancel);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_jobs.erase(id.get<std::uint64_t>());
+        return {{"rc", rc}};
+    }
+
     // A request that failed never calls back, so the app is told here.
     json called_back(const json& token, json result)
     {
@@ -786,6 +965,8 @@ private:
                 return call(reinterpret_cast<func_send_message_legacy>(reinterpret_cast<void (*)()>(fn)), text(0), text(1), a.at(2).get<int>());
             return call(fn, text(0), text(1), a.at(2).get<int>(), a.at(3).get<int>());
         }
+        if (name == "start_print" || name == "start_sdcard_print")
+            return print(name, print_params(a.at(0)), a.at(1));
         if (name == "modify_printer_name")
             return call(p.get_modify_printer_name(), text(0), text(1));
 
@@ -827,6 +1008,7 @@ private:
     std::string                       m_country;
     bool                              m_end{false};
     int                               m_running{0}; // calls being answered
+    std::map<std::uint64_t, std::shared_ptr<Job>> m_jobs;
     void*                             m_agent{nullptr};
     LynxBambuAccounts::PluginPtr      m_plugin;
 };
@@ -872,6 +1054,13 @@ void LynxBambuHelper::attach(BBLNetworkPlugin& p, Options options)
         return rc_of(client(a).call("send_message", json::array({id, text, qos, flag})));
     };
     p.m_install_device_cert = [](void* a, std::string id, bool lan_only) { client(a).send("install_device_cert", json::array({id, lan_only})); };
+
+    p.m_start_print = [](void* a, PrintParams params, OnUpdateStatusFn update, WasCancelledFn cancel, OnWaitFn wait) {
+        return client(a).print("start_print", params, update, cancel, wait);
+    };
+    p.m_start_sdcard_print = [](void* a, PrintParams params, OnUpdateStatusFn update, WasCancelledFn cancel) {
+        return client(a).print("start_sdcard_print", params, update, cancel, nullptr);
+    };
 
     p.m_modify_printer_name = [](void* a, std::string id, std::string name) {
         return rc_of(client(a).call_medium("modify_printer_name", json::array({id, name})));

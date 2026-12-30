@@ -124,6 +124,8 @@ set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
 # LynxSlicer: a stand-in for the Bambu network plug-in, loaded as several copies by the account tests.
 add_library(lynx_fake_bambu MODULE lynx_fake_bambu.cpp)
+target_include_directories(lynx_fake_bambu PRIVATE "${CMAKE_SOURCE_DIR}/src") # the print parameters
+target_link_libraries(lynx_fake_bambu PRIVATE libslic3r) # what the header includes; nothing of it is used
 set_property(TARGET lynx_fake_bambu PROPERTY FOLDER "tests")
 # The copies must not share state: no STB_GNU_UNIQUE symbols, own symbols bound locally.
 include(CheckCXXCompilerFlag)

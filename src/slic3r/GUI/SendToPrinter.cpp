@@ -1741,15 +1741,11 @@ void SendToPrinterDialog::GetConnection()
     if (obj && obj->is_camera_busy_off())
     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : camera is busy";
 
-    // LynxSlicer: no file goes to an extra account's printer; the tunnel does not pass the printer agent.
-    if (obj && LynxBambuAccounts::instance().owns(obj->get_dev_id())) {
-        if (m_url_timer && m_url_timer->IsRunning())
-            m_url_timer->Stop();
-        m_tcp_try_connect = m_tutk_try_connect = false;
-        m_ftp_try_connect   = true;
-        m_connection_status = ConnectionStatus::CONNECTION_FAILED;
-        show_status(PrintDialogStatus::PrintStatusPublicInitFailed);
-        return;
+    // LynxSlicer: an extra account's printer is reached through its cloud only, so the LAN attempt is left out.
+    if (obj && m_tcp_try_connect && LynxBambuAccounts::instance().owns(obj->get_dev_id())) {
+        m_tcp_try_connect   = false;
+        m_tutk_try_connect  = true;
+        m_connect_try_times = 1;
     }
 
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -1815,7 +1811,11 @@ void SendToPrinterDialog::GetConnection()
         else if (m_tutk_try_connect)
         {
             std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
-            agent->get_camera_url(obj->get_dev_id() + "|" + dev_ver + "|" + protocols[1], [this, m = dev_id, v = agent->get_version(), dv = dev_ver](std::string url) {
+            agent->get_camera_url(obj->get_dev_id() + "|" + dev_ver + "|" + protocols[1], [this, m = dev_id, v = agent->get_version(), dv = dev_ver](std::string answer) {
+              // LynxSlicer: on the main thread, and only while the dialog still shows that printer: the file would go to it.
+              CallAfter([this, m, v, dv, url = std::move(answer)]() mutable {
+                if (m != m_printer_last_select)
+                    return;
                 if (boost::algorithm::starts_with(url, "bambu:///")) {
                     url += "&device=" + m;
                     url += "&net_ver=" + v;
@@ -1823,11 +1823,6 @@ void SendToPrinterDialog::GetConnection()
                     url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
                     url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
                     url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-                }
-
-                if (m_url_timer && m_url_timer->IsRunning())
-                {
-                    m_url_timer->Stop();
                 }
 
                 #if !BBL_RELEASE_TO_PUBLIC
@@ -1838,6 +1833,8 @@ void SendToPrinterDialog::GetConnection()
                 if (boost::algorithm::starts_with(url, "bambu:///"))
                 {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Connect method tutk";
+                    if (m_url_timer && m_url_timer->IsRunning()) // LynxSlicer: without a URL it reports the failure
+                        m_url_timer->Stop();
                     try
                     {
                         m_filetransfer_tunnel = std::make_unique<FileTransferTunnel>(module(), url);
@@ -1872,6 +1869,7 @@ what();
                     }
                     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : Tutk url error: ress = " << res;
                 }
+              });
             }, wxGetApp().get_printer_cloud_provider());
         }
     }

@@ -6,6 +6,7 @@
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include "slic3r/Utils/LynxBambuAccounts.hpp"
 #include "slic3r/Utils/LynxBambuHelper.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -141,8 +142,7 @@ TEST_CASE("Calls and callbacks reach a plug-in in another process", "[LynxBambu]
     CHECK(p.get_get_printer_firmware()(remote.agent(), "B1", &http, &body) == 0);
     CHECK(folder.count("get_printer_firmware B1") == 1);
 
-    // Not known to the helper, so nothing can print, bind or use LAN through it.
-    CHECK(p.get_start_print() == nullptr);
+    // Not known to the helper, so nothing can bind or use LAN through it.
     CHECK(p.get_start_local_print() == nullptr);
     CHECK(p.get_connect_printer() == nullptr);
     CHECK(p.get_bind() == nullptr);
@@ -208,6 +208,133 @@ TEST_CASE("A helper that hangs while it starts is replaced, one that hangs while
     const auto before = std::chrono::steady_clock::now();
     remote.reset();
     CHECK(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(1500)); // before its own two seconds
+}
+
+TEST_CASE("A print reports, asks and stops across the processes", "[LynxBambu]")
+{
+    Folder folder;
+    folder.touch("auto_connect");
+    auto options        = options_for(folder);
+    options.quick_limit = std::chrono::milliseconds(200);
+    options.slow_limit  = std::chrono::milliseconds(5000);
+    Remote remote(options);
+    REQUIRE(wait_for([&] { return remote.connected == 1; }));
+
+    PrintParams params{};
+    params.dev_id     = "B1";
+    const auto thread = std::this_thread::get_id();
+    Ids        reports;
+    const auto update = [&](int stage, int code, std::string info) {
+        CHECK(std::this_thread::get_id() == thread);
+        reports.push_back(std::to_string(stage) + " " + std::to_string(code) + " " + info);
+    };
+    const auto print = [&](const std::string& what, WasCancelledFn cancel, OnWaitFn wait) {
+        params.project_name = what;
+        return remote.plugin->get_start_print()(remote.agent(), params, update, cancel, wait);
+    };
+
+    SECTION("every parameter arrives")
+    {
+        params.queue_plate_id            = "last";
+        params.try_emmc_print            = true;
+        params.extruder_cali_manual_mode = 7;
+        params.filename                  = "/tmp/\xc5\xbe.3mf";
+        CHECK(print("all fields", nullptr, nullptr) == 0);
+        CHECK(folder.count("last emmc 7 /tmp/\xc5\xbe.3mf") == 1);
+        CHECK(remote.plugin->get_start_sdcard_print()(remote.agent(), params, nullptr, nullptr) == 0);
+        CHECK(folder.count("start_sdcard_print B1") == 1);
+    }
+    SECTION("the app's answer to a wait comes back, and messages arrive meanwhile")
+    {
+        const bool        answer = GENERATE(true, false);
+        std::atomic<bool> message{false};
+        remote.plugin->get_set_on_message_fn()(remote.agent(), [&](std::string, std::string) { message = true; });
+        CHECK(print("report", [] { return false; }, [&](int state, std::string info) {
+            CHECK(std::this_thread::get_id() == thread);
+            CHECK(state == 3);
+            CHECK(info == "job");
+            remote.send("echo");
+            CHECK(wait_for([&] { return message.load(); }));
+            return answer;
+        }) == 0);
+        CHECK(reports == Ids{"1 50 half", answer ? "5 0 go on" : "5 0 stop"});
+    }
+    SECTION("cancelling reaches the plug-in")
+    {
+        CHECK(print("until cancelled", [&] { return !reports.empty(); }, nullptr) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(remote.lost == 0);
+    }
+    SECTION("a print cancelled before it is sent is not sent")
+    {
+        CHECK(print("", [] { return true; }, nullptr) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(remote.send("after") == 0);
+        CHECK(folder.count("start_print B1") == 0);
+    }
+    SECTION("a cancel during a wait is known before the plug-in goes on")
+    {
+        for (int i = 0; i < 50; ++i) {
+            bool cancelled = false;
+            reports.clear();
+            CHECK(print("report", [&] { return cancelled; }, [&](int, std::string) { return cancelled = true; }) == 0);
+            CHECK(reports == Ids{"1 50 half", "5 0 cancelled"});
+        }
+    }
+    SECTION("cancelling one of two prints leaves the other")
+    {
+        std::atomic<bool> stop{false};
+        std::atomic<int>  other_rc{1};
+        std::thread       other([&] {
+            PrintParams second{};
+            second.dev_id       = "B2";
+            second.project_name = "until cancelled";
+            other_rc = remote.plugin->get_start_print()(remote.agent(), second, [](int, int, std::string) {}, [&] { return stop.load(); }, nullptr);
+        });
+        REQUIRE(wait_for([&] { return folder.count("start_print B2") == 1; }));
+        CHECK(print("until cancelled", [&] { return !reports.empty(); }, nullptr) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(other_rc == 1);
+        stop = true;
+        other.join();
+        CHECK(other_rc == BAMBU_NETWORK_ERR_CANCELED);
+    }
+    SECTION("a plug-in that does not cancel is ended")
+    {
+        const bool       two = GENERATE(false, true);
+        std::atomic<int> second_rc{0};
+        std::thread      second;
+        if (two)
+            second = std::thread([&, copy = params]() mutable {
+                copy.dev_id       = "B2";
+                copy.project_name = "hang";
+                second_rc = remote.plugin->get_start_print()(remote.agent(), copy, nullptr, [asked = 0]() mutable { return ++asked > 1; }, nullptr);
+            });
+        CHECK(print("hang", [asked = 0]() mutable { return ++asked > 1; }, nullptr) == BAMBU_NETWORK_ERR_CANCELED);
+        if (two) {
+            second.join();
+            CHECK(second_rc == BAMBU_NETWORK_ERR_CANCELED);
+        }
+        CHECK(wait_for([&] { return remote.connected == 2; }));
+        CHECK(folder.count("start_print B1") == 1);
+    }
+    SECTION("a helper that dies fails the print, which is not sent again")
+    {
+        CHECK(print("crash", nullptr, nullptr) < 0);
+        REQUIRE(wait_for([&] { return remote.connected == 2; }));
+        CHECK(remote.send("after") == 0);
+        CHECK(folder.count("start_print B1") == 1);
+    }
+    SECTION("calls without an answer do not cut a print off")
+    {
+        std::atomic<bool> stop{false};
+        std::thread       other([&] {
+            wait_for([&] { return folder.count("start_print B1") == 1; });
+            for (int i = 0; i < 4; ++i)
+                remote.send("hang");
+            stop = true;
+        });
+        CHECK(print("until cancelled", [&] { return stop.load(); }, nullptr) == BAMBU_NETWORK_ERR_CANCELED);
+        other.join();
+        CHECK(remote.lost == 0);
+    }
 }
 
 TEST_CASE("A helper started in stealth mode connects once it is over", "[LynxBambu]")
@@ -308,7 +435,8 @@ TEST_CASE("An extra account works through its helper and stops with it", "[LynxB
     CHECK(calls().find(R"(send_message B1 {"print":{"command":"stop"}})") != std::string::npos);
     PrintParams params{};
     params.dev_id = "B1";
-    CHECK(router.start_print(params, nullptr, nullptr, nullptr) != 0);
+    CHECK(router.start_print(params, nullptr, nullptr, nullptr) == 0);
+    CHECK(calls().find("start_print B1\n") != std::string::npos);
 
     const auto before = std::chrono::steady_clock::now();
     accounts.stop();

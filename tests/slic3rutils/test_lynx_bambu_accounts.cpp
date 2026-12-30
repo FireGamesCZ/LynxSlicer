@@ -87,24 +87,6 @@ TEST_CASE("A subscribe list is split by owner", "[LynxBambu]")
     CHECK(split.at(1) == Ids{"B1"});
 }
 
-TEST_CASE("Commands pass the gate to an extra's printer, anything that starts a print does not", "[LynxBambu]")
-{
-    const char* passed = GENERATE(R"({"pushing":{"command":"pushall"}})", R"({"info":{"command":"get_version"}})",
-                                  R"({"system":{"command":"ledctrl","led_node":"chamber_light"}})", R"({"print":{"command":"stop"}})",
-                                  R"({"print":{"command":"gcode_line","param":"G28 \n"}})", R"({"print":{"command":"extrusion_cali_get"}})");
-    CAPTURE(passed);
-    CHECK(LynxBambu::is_control_message(passed));
-    CHECK_FALSE(LynxBambu::is_control_message(std::string(passed) + '\0'));
-
-    const char* refused = GENERATE(R"({"print":{"command":"project_file"}})", R"({"print":{"command":"gcode_file"}})",
-                                   R"({"print":{"command":"extrusion_cali"}})", R"({"print":{"command":"flowrate_cali"}})",
-                                   R"({"pushing":{"command":"pushall"},"print":{"command":"project_file"}})",
-                                   R"({"print":{"command":1}})", R"({"print":{}})", R"({"print":"x"})", R"([{"print":{"command":"stop"}}])",
-                                   R"({})", R"({"info":{"command":"get_version"}} {"print":{}})", "not json", "");
-    CAPTURE(refused);
-    CHECK_FALSE(LynxBambu::is_control_message(refused));
-}
-
 namespace {
 
 fs::path fake_library() { return boost::dll::program_location().parent_path() / LYNX_FAKE_BAMBU; }
@@ -244,7 +226,7 @@ TEST_CASE("Without an account folder nothing is loaded or created", "[LynxBambu]
     CHECK(calls(*setup.primary) == Ids{R"(send_message A1 {"print":{}})", "select A1", "add_subscribe A1"});
 }
 
-TEST_CASE("Calls are routed by the printer's account and nothing prints on an extra", "[LynxBambu]")
+TEST_CASE("Calls and prints are routed by the printer's account", "[LynxBambu]")
 {
     FakeSetup setup;
     setup.set_list(setup.dir / "primary", {"A1"});
@@ -307,21 +289,32 @@ TEST_CASE("Calls are routed by the printer's account and nothing prints on an ex
     clear_calls(*setup.primary);
     clear_calls(b);
     const auto refuse_all = [&] {
-        CHECK(router.send_message("B1", R"({"print":{"command":"project_file"}})", 0, 0) != 0);
         CHECK(router.send_message_to_printer("B1", R"({"pushing":{}})", 0, 0) != 0);
         PrinterConnectionParams lan{};
         lan.dev_id = "B1";
         CHECK(router.connect_printer(lan) != 0);
-        CHECK(router.start_print(params_for("B1"), nullptr, nullptr, nullptr) != 0);
         CHECK(router.start_local_print_with_record(params_for("B1"), nullptr, nullptr, nullptr) != 0);
         CHECK(router.start_send_gcode_to_sdcard(params_for("B1"), nullptr, nullptr, nullptr) != 0);
         CHECK(router.start_local_print(params_for("B1"), nullptr, nullptr) != 0);
-        CHECK(router.start_sdcard_print(params_for("B1"), nullptr, nullptr) != 0);
         CHECK(router.bind("ip", "B1", "model", "sec", "tz", false, nullptr) != 0);
         CHECK(router.unbind("B1") != 0);
         router.install_device_cert("B1", true);
     };
     refuse_all();
+    CHECK(calls(*setup.primary).empty());
+    CHECK(calls(b).empty());
+
+    // A print goes to the account the printer belongs to, and only there.
+    CHECK(router.start_print(params_for("B1"), nullptr, nullptr, nullptr) == 0);
+    CHECK(router.start_sdcard_print(params_for("B1"), nullptr, nullptr) == 0);
+    CHECK(calls(*setup.primary).empty());
+    CHECK(calls(b) == Ids{"start_print B1", "start_sdcard_print B1"});
+    CHECK(calls(c).empty());
+    clear_calls(b);
+    CHECK(router.start_print(params_for("A1"), nullptr, nullptr, nullptr) == 0);
+    CHECK(router.start_sdcard_print(params_for("A1"), nullptr, nullptr) == 0);
+    CHECK(calls(*setup.primary) == Ids{"start_print A1", "start_sdcard_print A1"});
+    clear_calls(*setup.primary);
     CHECK(calls(*setup.primary).empty());
     CHECK(calls(b).empty());
 
@@ -347,6 +340,7 @@ TEST_CASE("Calls are routed by the printer's account and nothing prints on an ex
     CHECK(router.get_hms_snapshot("B1", "file", nullptr) != 0);
     router.install_device_cert("B1", false);
     CHECK(router.start_print(params_for("B1"), nullptr, nullptr, nullptr) != 0);
+    CHECK(router.start_sdcard_print(params_for("B1"), nullptr, nullptr) != 0);
     CHECK(calls(*setup.primary).empty());
 }
 
