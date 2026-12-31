@@ -698,6 +698,10 @@ int LynxBambuAccounts::select(const std::string& dev_id, const std::function<int
     }
     if (!keep.empty())
         select_primary(keep); // the printer the user had selected there stays followed
+    // The extra's plug-in is connected to its printer already and does not report it again, but the app forgets a
+    // printer's status when it selects it and asks for a new one only on this report.
+    if (const auto connected = callbacks().printer_connected; connected && result == 0)
+        connected(dev_id);
     return result;
 }
 

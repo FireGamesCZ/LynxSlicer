@@ -4,7 +4,7 @@ Working log for the Lynx fork: what is done, how it was checked, what is open. N
 state first; update it whenever a piece of work lands. The plan and the reasons behind it
 are in [../PLAN.md](../PLAN.md).
 
-Last updated: 2026-12-22.
+Last updated: 2026-12-31.
 
 ## Where things stand
 
@@ -303,7 +303,13 @@ rejected; Handy device sharing not available):
 - Step 3 (printing): `start_print` and `start_sdcard_print` go through the account the printer belongs to; for an extra
   that is its helper process. A print is never repeated by itself, also when the helper dies. Send to Printer uses the
   cloud tunnel. Still refused for an extra's printer: LAN printing and upload, bind, unbind, model ratings (they would
-  be sent as the main account). Tests pass against the fake plug-in; not yet tried on account B's real printer.
+  be sent as the main account). By hand on 2026-12-31: a print through account B's printer, stopping it and cancelling
+  an upload work, and a print on the main account's printer too. Found then and fixed, not yet re-checked by hand:
+  - selecting an extra's printer again left its page empty (`select()` now reports the printer as connected, so the app
+    asks for its status);
+  - a click made while a cancelled upload was ending landed on Send and started the print again (Orca's own bug, it hit
+    the real printer): Send is ignored for 1 s after a cancel, and closing the dialog while the file is prepared acts as Cancel;
+  - the send dialog preselects a printer of the preset's model when the selected one is of another model.
 
 - Two agents in one process do not work fully (2026-12-30): only the agent created last can ask for a camera address or
   send accepted signed commands; `create_agent` in the second library copy is enough to break the first (camera 403,

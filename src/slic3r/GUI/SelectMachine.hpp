@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_SelectMachine_hpp_
 #define slic3r_GUI_SelectMachine_hpp_
 
+#include <chrono>
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include <vector>
@@ -322,6 +323,8 @@ private:
     bool                                m_is_rename_mode{ false };
     bool                                m_check_flag {false};
     bool                                m_pull_filament_pending{false};
+    bool                                m_prefer_preset_printer{false}; // the dialog was just opened
+    std::chrono::steady_clock::time_point m_cancel_finished{};
     PrintPageMode                       m_print_page_mode{PrintPageMode::PrintPageModePrepare};
     std::string                         m_print_error_msg;
     std::string                         m_print_error_extra;

@@ -577,6 +577,24 @@ TEST_CASE("Selecting an extra's printer re-selects only what was selected on the
     CHECK(calls(*setup.primary) == Ids{"select A2"});
 }
 
+TEST_CASE("Selecting an extra's printer again asks for its status again", "[LynxBambu]")
+{
+    FakeSetup setup;
+    setup.add_account(1, {"B1"});
+    LynxBambuAccounts accounts;
+    accounts.start(*setup.primary, setup.config());
+    Ids connected;
+    accounts.set_on_printer_connected_fn([&connected](std::string dev_id) { connected.push_back(dev_id); });
+    REQUIRE(merges_to(accounts, list_of({"A1"}), {"A1", "B1"}));
+    LynxBambuPrinterAgent router(accounts, setup.primary.get());
+    connected.clear();
+
+    router.set_user_selected_machine("B1");
+    router.set_user_selected_machine("A1"); // the primary's plug-in reports its own
+    router.set_user_selected_machine("B1");
+    CHECK(connected == Ids{"B1", "B1"});
+}
+
 TEST_CASE("An extra's messages without a printer are dropped", "[LynxBambu]")
 {
     FakeSetup setup;

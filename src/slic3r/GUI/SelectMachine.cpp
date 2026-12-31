@@ -38,6 +38,7 @@
 #include "DeviceCore/DevStorage.h"
 
 #include <wx/event.h>
+#include <wx/evtloop.h>
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include <cassert>
@@ -82,6 +83,7 @@
 #include <wx/dcclient.h>
 #include "libslic3r/Print.hpp"
 #include <wx/dialog.h>
+#include <iterator>
 #include <utility>
 #include "slic3r/GUI/Monitor.hpp"
 #include <ostream>
@@ -105,6 +107,7 @@
 #include <wx/mstream.h>
 #include <miniz.h>
 #include <algorithm>
+#include <chrono>
 #include <unordered_map>
 #include <wx/wx.h>
 #include <wx/toplevel.h>
@@ -2582,6 +2585,15 @@ void SelectMachineDialog::init_timer()
 
 void SelectMachineDialog::on_cancel(wxCloseEvent &event)
 {
+    // Closed while the file is still being prepared: no job is queued yet, and EndModal() would not end this
+    // dialog's loop when Send was confirmed in the warning dialog. So this acts as Cancel, the next one closes.
+    if (const auto* loop = wxEventLoopBase::GetActive();
+        m_is_in_sending_mode && m_worker->is_idle() && loop && loop->IsYielding()) {
+        m_is_canceled = true;
+        wxQueueEvent(this, new wxCommandEvent(EVT_PRINT_JOB_CANCEL));
+        return;
+    }
+
     if (m_mapping_popup.IsShown())
         m_mapping_popup.Dismiss();
 
@@ -2721,6 +2733,13 @@ void SelectMachineDialog::show_errors(wxString &info)
 
 void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 {
+    // The window does not react while a cancelled upload ends. Clicks made meanwhile arrive once Send is
+    // back and would start the print the user has just cancelled.
+    if (std::chrono::steady_clock::now() - m_cancel_finished < std::chrono::seconds(1)) {
+        BOOST_LOG_TRIVIAL(info) << "print_job: Send ignored right after a cancel";
+        return;
+    }
+
     bool has_slice_warnings = false;
     bool is_printing_block  = false;
 
@@ -3633,7 +3652,7 @@ void SelectMachineDialog::on_send_print()
 
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         result = m_plater->send_gcode(m_print_plate_idx, [this](int export_stage, int current, int total, bool& cancel) {
-            if (this->m_is_canceled) return;
+            if (this->m_is_canceled) { cancel = true; return; }
             bool     cancelled = false;
             wxString msg = _L("Preparing print job");
             m_status_bar->update_status(msg, cancelled, 10, true);
@@ -3949,6 +3968,7 @@ void SelectMachineDialog::on_print_job_cancel(wxCommandEvent &evt)
     show_status(PrintDialogStatus::PrintStatusInit);
     // enter prepare mode
     prepare_mode();
+    m_cancel_finished = std::chrono::steady_clock::now();
 }
 
 bool  SelectMachineDialog::is_timeout()
@@ -4086,6 +4106,20 @@ void SelectMachineDialog::update_user_printer()
 
     // update the machine list, and select a default machine
     _collect_sorted_machines(dev, m_list);
+    // The selected printer comes first. When it is of another model than the plate was sliced for, a printer of
+    // that model goes before it; only on opening, so a refresh keeps what the user picked in the dialog.
+    if (!m_list.empty() && std::exchange(m_prefer_preset_printer, false) && m_print_type == PrintFromType::FROM_NORMAL) {
+        PresetBundle*     preset_bundle = wxGetApp().preset_bundle;
+        const std::string model         = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+        if (!model.empty() && m_list.front()->printer_type != model) {
+            const auto match = std::find_if(m_list.begin(), m_list.end(), [&model](MachineObject* obj) {
+                return obj->printer_type == model && (!obj->is_lan_mode_printer() || obj->has_access_right()) &&
+                       !obj->get_lan_mode_connection_state(); // on_selection_changed() does not select it then
+            });
+            if (match != m_list.end())
+                std::rotate(m_list.begin(), match, std::next(match));
+        }
+    }
     m_printer_box->SetPrinters(m_list);
     if (!m_list.empty())
     {
@@ -6461,6 +6495,7 @@ bool SelectMachineDialog::Show(bool show)
         };
     } else {
         m_refresh_timer->Stop();
+        m_prefer_preset_printer = false; // a list that arrives late must not switch the printer unseen
         return DPIDialog::Show(false);
     }
     show_init();
@@ -6484,6 +6519,7 @@ bool SelectMachineDialog::Show(bool show)
     wxGetApp().UpdateDlgDarkUI(this);
     wxGetApp().reset_to_active();
     set_default();
+    m_prefer_preset_printer = true;
     update_user_machine_list();
 
     Layout();
