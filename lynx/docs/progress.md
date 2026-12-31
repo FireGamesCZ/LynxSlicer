@@ -304,7 +304,7 @@ rejected; Handy device sharing not available):
   that is its helper process. A print is never repeated by itself, also when the helper dies. Send to Printer uses the
   cloud tunnel. Still refused for an extra's printer: LAN printing and upload, bind, unbind, model ratings (they would
   be sent as the main account). By hand on 2026-12-31: a print through account B's printer, stopping it and cancelling
-  an upload work, and a print on the main account's printer too. Found then and fixed, not yet re-checked by hand:
+  an upload work, and a print on the main account's printer too. Found then, fixed, and confirmed by the owner the same day:
   - selecting an extra's printer again left its page empty (`select()` now reports the printer as connected, so the app
     asks for its status);
   - a click made while a cancelled upload was ending landed on Send and started the print again (Orca's own bug, it hit
